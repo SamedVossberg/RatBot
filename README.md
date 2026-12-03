@@ -31,7 +31,7 @@ The [RatBot parts list](docs/instructions/ratbot_parts.md) gives the print quant
 |---|---|
 | [`firmware/ratbot_robot`](firmware/ratbot_robot) | Robot firmware: receives joint targets over ESP-NOW and drives the leg servos |
 | [`firmware/ratbot_controller`](firmware/ratbot_controller) | Firmware for the USB dongle that relays commands from the laptop |
-| [`firmware/ratbot_motor_config`](firmware/ratbot_motor_config) | Initial servo setup, and tools for [replacing a single servo](firmware/ratbot_motor_config/REPLACE_ID18.md) |
+| [`firmware/ratbot_motor_config`](firmware/ratbot_motor_config) | The [guided RatBot assembly](firmware/ratbot_motor_config/ASSEMBLE_SQURO.md) (servo setup, head and legs), and tools for [replacing a single servo](firmware/ratbot_motor_config/REPLACE_ID18.md) |
 | [`firmware/ratbot_servo_diagnostics`](firmware/ratbot_servo_diagnostics) | Read-only servo bus diagnostics and bounded tests of a single servo |
 | [`python-tools`](python-tools) | The control GUI: gaits on keyboard or joystick, sitting and rearing poses, pose previews |
 | [`docs/instructions`](docs/instructions) | Sourcing, assembly and software setup guides from Q8bot, plus the [RatBot parts list](docs/instructions/ratbot_parts.md) |
@@ -39,7 +39,7 @@ The [RatBot parts list](docs/instructions/ratbot_parts.md) gives the print quant
 ## Getting Started
 
 1. Print the parts from the latest release and get the hardware in the [parts list](docs/instructions/ratbot_parts.md).
-2. Configure new servos (ID, baud rate, drive mode) with `firmware/ratbot_motor_config`, following steps 10 to 13 of [Robot Assembly](docs/instructions/robot_assembly.md).
+2. Set up the servos and fit the head and the biomimetic legs with the guided assembly console, body batteries-down as in the STL files: see [RatBot assembly](firmware/ratbot_motor_config/ASSEMBLE_SQURO.md).
 3. Flash `firmware/ratbot_robot` to the robot and `firmware/ratbot_controller` to the dongle with [PlatformIO](https://platformio.org/).
 4. Start the GUI:
 
