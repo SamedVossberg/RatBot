@@ -316,6 +316,99 @@ class TrotTests(unittest.TestCase):
         self.assertFalse(trot.start_movement('x'))
 
 
+class LearnedGaitTests(unittest.TestCase):
+    def learned(self, trot):
+        return [p for p in trot.profiles if isinstance(p, sg.TableProfile)]
+
+    def test_every_learned_gait_loads_after_the_trots_slowest_first(self):
+        trot = sg.SquroTrot(BIOMIMETIC)
+        self.assertEqual(trot.refused, [])
+        self.assertEqual([p.key for p in trot.profiles[:2]], ['TROT', 'TROT_FAST'])
+        learned = self.learned(trot)
+        self.assertEqual(len(learned), len(sg.LEARNED))
+        speeds = [p.speed for p in learned]
+        self.assertEqual(speeds, sorted(speeds))
+        self.assertGreater(speeds[-1], 4 * sg.FAST.speed)
+        for p in learned:
+            self.assertEqual(set(trot.trajectories[p.key]), {'f'})
+            m = sg.table_margins(BIOMIMETIC, trot.trajectories[p.key]['f'])
+            self.assertGreaterEqual(m['change'], sg.CHANGE_POINT_MARGIN, p.key)
+            self.assertGreaterEqual(m['clearance'], sg.MIN_CLEARANCE, p.key)
+        # The quiet gaits keep every geometric margin of the trots; the fast
+        # ones bring the front and hind legs closer and say so.
+        self.assertTrue(all(not p.warnings for p in learned if 'quiet' in p.title))
+        self.assertTrue(all(any('hanging' in w for w in p.warnings) for p in learned if 'quiet' not in p.title))
+
+    def test_tables_use_the_guis_joint_order_and_angles(self):
+        # A table's stance is the training model's zero pose: it must be the
+        # GUI's mounting pose, servo for servo.
+        mount = BIOMIMETIC.mount_positions()
+        for filename in {f for f, _, _ in sg.LEARNED}:
+            stance = json.loads((Path(sg.GAIT_DIR) / filename).read_text())['stance']
+            for a, b in zip(stance, mount):
+                self.assertAlmostEqual(a, b, delta=0.1, msg=filename)
+
+    def test_a_table_with_swapped_joints_is_refused_not_the_trots(self):
+        swapped = sg.TableProfile(*sg.LEARNED[0])
+        swapped.frames = [[frame[i ^ 1] for i in range(8)] for frame in swapped.frames]
+        with self.assertRaises(ValueError):
+            sg.build_table(BIOMIMETIC, swapped)
+        with patch.object(sg, 'LEARNED', sg.LEARNED[:1] + (('missing.json', 0.1, 'missing gait'),)):
+            trot = sg.SquroTrot(BIOMIMETIC)
+        self.assertEqual([p.key for p in trot.profiles][:2], ['TROT', 'TROT_FAST'])
+        self.assertEqual(len(self.learned(trot)), 1)
+        self.assertEqual(len(trot.refused), 1)
+        self.assertIn('missing gait 0.10 m/s', trot.refused[0])
+
+    def test_learned_gait_eases_in_then_follows_the_clock_forward_only(self):
+        clock = Clock()
+        trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
+        while not isinstance(trot.profile, sg.TableProfile):
+            self.assertTrue(trot.switch_gait())
+        p = trot.profile
+        self.assertFalse(trot.start_movement('b'))         # forward only
+        self.assertFalse(trot.walking)
+        self.assertTrue(trot.start_movement('fl'))         # a diagonal falls back to forward
+        self.assertEqual(trot.tick(), (p.frames[0], p.ease_ms))
+        self.assertIsNone(trot.tick())                     # waits out the ease
+        clock.now += p.ease_ms / 1000
+        self.assertIsNone(trot.tick())                     # frame 0 is where the ease ended
+        clock.now += 0.0051
+        self.assertEqual(trot.tick(), (p.frames[1], 0))    # move time 0: no servo profile
+        self.assertIsNone(trot.tick())                     # nothing new within the same 5 ms
+        clock.now += 0.0123                                # a late loop skips a frame, not the beat
+        self.assertEqual(trot.tick(), (p.frames[3], 0))
+        self.assertTrue(trot.start_movement('b'))          # walking: keeps going forward
+        self.assertEqual(trot.direction, 'f')
+        clock.now += p.cycle_s + 0.005                     # wraps around the cycle
+        self.assertEqual(trot.tick(), (p.frames[4], 0))
+        self.assertFalse(trot.switch_gait())               # not while walking
+        self.assertEqual(trot.stop(), (sg.standing_positions(BIOMIMETIC), p.ease_ms))
+        for _ in range(len(trot.profiles) - trot.index):
+            trot.switch_gait()
+        self.assertEqual(trot.current_gait, 'TROT')        # G wraps round to the slow trot
+
+    def test_learned_gait_send_rate_can_be_lowered(self):
+        clock = Clock()
+        trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
+        while not isinstance(trot.profile, sg.TableProfile):
+            trot.switch_gait()
+        p = trot.profile
+        trot.start_movement('f')
+        trot.tick()
+        clock.now += p.ease_ms / 1000
+        sent = []
+        with patch.object(sg, 'TABLE_SEND_MS', 20.0):      # 50 Hz, as in training
+            for _ in range(200):                           # 0.2 s of a 1 ms loop
+                clock.now += 0.001
+                step = trot.tick()
+                if step:
+                    sent.append((clock.now, step[0]))
+        self.assertIn(len(sent), (9, 10))
+        self.assertTrue(all(b[0] - a[0] >= 0.020 - 1e-9 for a, b in zip(sent, sent[1:])))
+        self.assertEqual(sent[0][1], p.frames[1])          # still picked by the clock
+
+
 class GuiTests(Home):
     def run_gui(self, link, frames, held, script=None, argv=('--legs', 'BIOMIMETIC'),
                 direction='f'):
@@ -367,6 +460,29 @@ class GuiTests(Home):
         self.assertIn(sg.FAST.frame_ms, durations, 'no fast trot frames were sent')
         self.assertNotIn(sg.SLOW.frame_ms, durations)
         self.assertEqual(durations[-1], sg.FAST.ease_ms)          # eased back to standing
+
+    def test_g_reaches_the_learned_gaits_and_w_streams_them(self):
+        link = FakeLink(RESTING, SQURO_WALLS)
+        held = lambda name, n: name == 'move' and 700 <= n <= 900
+        self.run_gui(link, 950, held, script={12: key(pygame.K_t), 650: key(pygame.K_g),
+                                              655: key(pygame.K_g)})
+        quiet = sg.TableProfile(*sg.LEARNED[0])
+        moves = [c for c in link.calls if c[0] == 'move']
+        streamed = [c for c in moves if c[2] == 0]
+        self.assertGreater(len(streamed), 10, 'no learned gait frames were sent')
+        self.assertTrue(all(c[1] in quiet.frames for c in streamed))
+        self.assertIn((quiet.frames[0], quiet.ease_ms), [(c[1], c[2]) for c in moves])  # eased in
+        self.assertEqual((moves[-1][1], moves[-1][2]),
+                         (sg.standing_positions(BIOMIMETIC), quiet.ease_ms))      # eased back
+        self.assertNotIn(sg.SLOW.frame_ms, [c[2] for c in moves])
+
+    def test_learned_gaits_do_not_walk_backward(self):
+        link = FakeLink(RESTING, SQURO_WALLS)
+        held = lambda name, n: name == 'move' and 700 <= n <= 900
+        self.run_gui(link, 950, held, script={12: key(pygame.K_t), 650: key(pygame.K_g),
+                                              655: key(pygame.K_g)}, direction='b')
+        # Stand-up waypoints only (100 ms): no ease into the gait, no frames.
+        self.assertEqual({c[2] for c in link.calls if c[0] == 'move'}, {100})
 
     def test_head_arrows_stay_inside_the_limits(self):
         link = FakeLink(RESTING, SQURO_WALLS)

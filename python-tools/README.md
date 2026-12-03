@@ -43,6 +43,44 @@ pick the fitted design and press R to record it. `--legs Q8` or
 robot on its feet and press **T** to stand up, **T** again to crouch. See
 [Leg designs](docs/leg_designs.md) for how the sweeps are kept safe.
 
+### Learned gaits (biomimetic legs)
+
+While the robot stands, **G** steps through eight gaits, and only while it is
+not walking: the slow and fast trots, then six gaits learned in simulation
+(reinforcement learning, MuJoCo model of this robot), quietest first. Hold
+**W** to walk, and release it to ease back to standing.
+
+| Gait | Speed in simulation | |
+|---|---|---|
+| learned quiet trot, 0.10 / 0.15 / 0.20 m/s | 105 / 162 / 216 mm/s | softest landings, all margins of the trots kept |
+| learned trot, 0.30 / 0.40 / 0.60 m/s | 309 / 410 / 598 mm/s | front and hind legs come within 11 to 13 mm (the trots keep 18) |
+
+- **Forward only.** The learned gaits walk straight ahead; S, A and D do
+  nothing with them.
+- **No feedback.** They play open loop and need no IMU or servo readings.
+  Their heading can drift.
+- **How frames are sent.** Each gait is one cycle of joint frames at 200 Hz,
+  sent with move time 0 (no servo profile) as in training. Frames are picked
+  by the clock, so a slow GUI loop or a lost ESP-NOW packet skips a frame
+  instead of slowing the gait. The controller dongle forwards at most 250
+  commands a second. If walking stutters or lags, set `TABLE_SEND_MS` in
+  `ratbot/squro_gait.py` to 10 or 20 (100 or 50 Hz). Training held each
+  target for 20 ms, so 50 Hz is still what the policy saw.
+- **Check the fast gaits first.** When you select a 0.30 m/s or faster gait,
+  the GUI warns that the front and hind legs come closer than the trots allow.
+  The training model has no collision geometry on the pushrods and cranks, so
+  play such a gait with the robot hanging first and watch the legs. Step the
+  speed up one gait at a time: the 5 V rails' real limit is not measured yet,
+  and a servo below 3.5 V drops torque (**X** recovers it).
+
+The tables are in `ratbot/gaits/`. They were exported by
+`robot/rl/tools/ratbot_gait.py`, which also checks them on the full MuJoCo
+model. To add one, copy its JSON there and add a line to `LEARNED` in
+`ratbot/squro_gait.py`. On loading, every frame, and the ease from standing
+into the gait, must keep each leg on its own kinematic branch, clear of the
+change points and with elbows and knees clear of the floor. A gait that fails
+is left out, and the log says why.
+
 Press **L** to change the leg design. The picker lists Q8, Full range and
 Biomimetic; Up/Down choose, Enter starts the attachment calibration for that
 design, Esc cancels without changing anything. Calibration drives every joint

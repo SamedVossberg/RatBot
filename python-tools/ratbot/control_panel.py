@@ -82,7 +82,7 @@ class ControlPanel:
             # test trot, the head, and nothing single-model.
             rows = [(keys(('forward', 'backward')), 'Walk (trot)'),
                     (keys(('left', 'right')), 'Turn on the spot'), head_row]
-            actions = [('stand', 'Stand up / lie down'), ('switch_gait', 'Slow / fast trot'),
+            actions = [('stand', 'Stand up / lie down'), ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
                        ('swap_head', 'Swap head left/right'), ('change_legs', 'Change legs'),
                        ('battery', 'Battery level'), ('exit', 'Exit / release torque')]
@@ -213,6 +213,8 @@ class ControlPanel:
             if trot.walking:
                 name = {'f': 'forward', 'b': 'backward', 'l': 'turning left', 'r': 'turning right'}[trot.direction]
                 note = f'{gait.title.capitalize()} {name}: {spec}. Release the keys to stop.'
+            elif getattr(gait, 'forward_only', False):
+                note = f'{gait.title.capitalize()} ({spec}). W walks forward, G switches gait.'
             else:
                 note = f'{gait.title.capitalize()} ({spec}). W/S walk, A/D turn, G switches gait.'
         self._text(window, note, 20, eth.TEXT_MUTED, (444, 684))

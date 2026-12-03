@@ -46,9 +46,16 @@ A change of direction while walking is handed over only where the two
 directions' trajectories meet (direction_switches), never as a jump between
 them: every frame sent is then a checked one, and no step is larger than the
 gait's own.
+
+After the two trots, G steps through the learned gaits (LEARNED, TableProfile):
+tables of joint frames exported from the reinforcement-learning training,
+forward only, quietest first and fastest last.
 """
 
+import json
 import math
+import os
+import sys
 import time
 
 from leg_detection import wrap
@@ -117,6 +124,63 @@ FAST = GaitProfile('TROT_FAST', 'fast trot', stride=32.0, lift=22.0, swing=9, st
                    frame_ms=20, ease_ms=500, reach_front=STAND_REACH_FRONT,
                    reach_hind=STAND_REACH_HIND, depth=STAND_DEPTH)
 PROFILES = (SLOW, FAST)
+
+# Learned gaits, played after the two trots: (file in gaits/, command speed in
+# m/s, title). The tables come from robot/rl/tools/ratbot_gait.py; the quiet
+# run's gaits land softest, the ninth run's walk fastest (0.60 m/s on the full
+# MuJoCo model). See the python-tools README.
+LEARNED = (
+    ('ratbot_gait_quiet_7999.json', 0.10, 'learned quiet trot'),
+    ('ratbot_gait_quiet_7999.json', 0.15, 'learned quiet trot'),
+    ('ratbot_gait_quiet_7999.json', 0.20, 'learned quiet trot'),
+    ('ratbot_gait_run9_7999.json', 0.30, 'learned trot'),
+    ('ratbot_gait_run9_7999.json', 0.40, 'learned trot'),
+    ('ratbot_gait_run9_7999.json', 0.60, 'learned trot'),
+)
+# Next to this file, or in the executable's bundle (ratbot_build.spec).
+GAIT_DIR = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), 'gaits')
+# The servo gain the tables were trained for; q8Dynamixel::setProfile writes
+# Position P Gain 400 with every profile change.
+TABLE_P_GAIN = 400
+# Least time between two learned-gait frames sent, ms. 0 sends every new frame
+# (200 Hz). The controller dongle forwards one command per 4 ms (250 a second),
+# so if the link lags, raise this to 10 or 20: training held each target for
+# 20 ms, so 50 Hz is still what the policy saw.
+TABLE_SEND_MS = 0.0
+
+
+class TableProfile:
+    """A learned gait: one cycle of joint frames, played open loop, forward only.
+
+    The policies behind the tables saw only the speed command and a gait clock,
+    so a table needs nothing back from the robot: no IMU, no servo readings.
+    They were trained with the servos' profile off and their targets leading
+    the lagging servos, so the frames go out as they are (move time 0) and the
+    clock picks the frame: a slow GUI loop or a lost packet skips a frame
+    instead of slowing the gait. Training held each target for 20 ms, so a
+    skipped 5 ms frame stays well inside what the policy saw.
+    """
+
+    forward_only = True
+
+    def __init__(self, filename, vx, title, ease_ms=500, directory=GAIT_DIR):
+        with open(os.path.join(directory, filename)) as f:
+            table = json.load(f)
+        if table.get('p_gain') != TABLE_P_GAIN:
+            raise ValueError(f'{filename} was trained for P gain {table.get("p_gain")}, '
+                             f'the firmware writes {TABLE_P_GAIN}')
+        gait = next((g for g in table['gaits'] if abs(g['vx'] - vx) < 1e-6), None)
+        if gait is None:
+            raise ValueError(f'{filename} has no {vx:.2f} m/s gait')
+        self.key = f'{os.path.splitext(filename)[0]}@{vx:.2f}'
+        self.title = title
+        self.frames = [[float(a) for a in frame] for frame in gait['frames']]
+        self.frame_ms = 1000.0 / table['rate_hz']
+        self.ease_ms = ease_ms
+        self.cycle_s = len(self.frames) * self.frame_ms / 1000.0
+        self.speed = 1000.0 * gait['full_model']['vx']      # mm/s, open loop on the full model
+        self.stride = round(self.speed * self.cycle_s, 1)   # mm the body travels per cycle
+        self.warnings = []                                  # filled by build_table
 
 
 def foot_path(stance, sign, profile=SLOW):
@@ -267,6 +331,64 @@ def build_trot(design, profile=SLOW):
     return trajectories
 
 
+def table_margins(design, poses):
+    """margins() with the floor at the deepest foot of each pose: a learned
+    gait walks at no fixed height. The joint speed it reports does not apply
+    to a table (see build_table)."""
+    m = margins(design, poses, 1.0)
+    solvers = design.leg_solvers()
+    clearance = math.inf
+    for pose in poses:
+        pivots = [s.pivots(*pose[i * 2: i * 2 + 2]) for i, s in enumerate(solvers)]
+        ground = max(p['F'][1] + s.contact_radius for p, s in zip(pivots, solvers))
+        clearance = min(clearance, ground - max(p['E'][1] for p in pivots))
+    m['clearance'] = clearance
+    return m
+
+
+def build_table(design, profile):
+    """{'f': frames} for a learned gait; raises ValueError if unsafe.
+
+    Every frame, and every step of the ease from the standing pose to the
+    first frame, must keep each leg on its own inverse-kinematics branch (which
+    also refuses a table whose joint order or signs differ from the GUI's),
+    clear of the change points, and with the elbows and knees clear of the
+    floor. The front-hind gap and the fold only warn (profile.warnings): the
+    training model has no collision geometry on the pushrods and cranks, so it
+    cannot tell whether the legs touch; play such a gait with the robot hanging
+    first. MAX_JOINT_SPEED does not apply: the frames are targets that lead the
+    servos and go out with no profile; the simulated joints move at 550 to
+    960 deg/s.
+    """
+    frames = profile.frames
+    if not frames or any(len(frame) != 8 for frame in frames):
+        raise ValueError(f'{profile.title}: every frame needs 8 joint angles')
+    solvers = design.leg_solvers()
+    home = standing_positions(design)
+    ease = [[h + (f - h) * k / 10 for h, f in zip(home, frames[0])] for k in range(1, 10)]
+    for what, poses in (('a frame', frames), ('the ease from standing', ease)):
+        for pose in poses:
+            for leg, solver in enumerate(solvers):
+                q1, q2 = pose[leg * 2: leg * 2 + 2]
+                a1, a2, ok = solver.ik_solve(*solver.pivots(q1, q2)['F'])
+                if not ok or abs(a1 - q1) > 0.5 or abs(a2 - q2) > 0.5:
+                    raise ValueError(f'{profile.title}: {what} puts {LEGS[leg]} off its own branch')
+        m = table_margins(design, poses)
+        if m['change'] < CHANGE_POINT_MARGIN:
+            raise ValueError(f'{profile.title}: {what} comes within {m["change"]:.0f} deg of a change point')
+        if m['clearance'] < MIN_CLEARANCE:
+            raise ValueError(f'{profile.title}: {what} brings an elbow or knee within '
+                             f'{m["clearance"]:.1f} mm of the floor')
+    m = table_margins(design, frames)
+    profile.warnings = []
+    if m['gap'] < MIN_LEG_GAP:
+        profile.warnings.append(f'front and hind legs come within {m["gap"]:.1f} mm (the trots keep '
+                                f'{MIN_LEG_GAP:g}): try this gait with the robot hanging first')
+    if m['fold'] < MIN_FOLD:
+        profile.warnings.append(f'an elbow or knee folds to {m["fold"]:.0f} deg (the trots keep {MIN_FOLD:g})')
+    return {'f': [list(frame) for frame in frames]}
+
+
 def direction_switches(trajectories):
     """{(from, to): frames after which walking may turn from one direction to the other}.
 
@@ -302,11 +424,31 @@ def direction_switches(trajectories):
 class SquroTrot:
     """GaitManager-like driver over the gait profiles, paced by the clock."""
 
-    def __init__(self, design, clock=None, profiles=PROFILES):
+    def __init__(self, design, clock=None, profiles=None):
+        """``profiles`` defaults to the two trots plus every learned gait that
+        loads; a learned gait that does not is left out, with the reason in
+        ``refused``. An unsafe trot still raises ValueError."""
         self.design = design
-        self.profiles = list(profiles)
-        self.trajectories = {p.key: build_trot(design, p) for p in self.profiles}
-        self.switches = {key: direction_switches(t) for key, t in self.trajectories.items()}
+        self.refused = []
+        if profiles is None:
+            profiles = list(PROFILES)
+            for filename, vx, title in LEARNED:
+                try:
+                    profiles.append(TableProfile(filename, vx, title))
+                except (OSError, ValueError, KeyError) as error:
+                    self.refused.append(f'{title} {vx:.2f} m/s: {error}')
+        self.profiles, self.trajectories, self.switches = [], {}, {}
+        for p in profiles:
+            if isinstance(p, TableProfile):
+                try:
+                    self.trajectories[p.key] = build_table(design, p)
+                except ValueError as error:
+                    self.refused.append(str(error))
+                    continue
+            else:
+                self.trajectories[p.key] = build_trot(design, p)
+                self.switches[p.key] = direction_switches(self.trajectories[p.key])
+            self.profiles.append(p)
         self.home = standing_positions(design)
         self.clock = clock or time.monotonic
         self.index = 0
@@ -314,6 +456,7 @@ class SquroTrot:
         self.pending = None              # direction to hand over to, see tick()
         self.frame = 0
         self._next = 0.0
+        self._sent = -math.inf           # when the last learned-gait frame went out
         self._easing = False
 
     @property
@@ -340,6 +483,10 @@ class SquroTrot:
         direction = FALLBACK.get(direction, direction)
         if direction not in DIRECTIONS:
             return False
+        if direction not in self.trajectories[self.profile.key]:
+            # A forward-only gait does not start the other way; walking, it
+            # keeps going until the keys are released.
+            return self.walking
         if self.direction is None:
             # From standing: ease to the first frame instead of jumping to it.
             self._easing = True
@@ -362,6 +509,15 @@ class SquroTrot:
             self._easing = False
             self._next = now + profile.ease_ms / 1000.0
             return self.trajectories[profile.key][self.direction][self.frame], profile.ease_ms
+        if isinstance(profile, TableProfile):
+            # Paced by the clock from the end of the ease, where frame 0 is
+            # reached; sent with move time 0, as the policy was trained.
+            frames = self.trajectories[profile.key][self.direction]
+            index = int((now - self._next) * 1000.0 / profile.frame_ms) % len(frames)
+            if index == self.frame or now - self._sent < TABLE_SEND_MS / 1000.0:
+                return None
+            self.frame, self._sent = index, now
+            return frames[index], 0
         if self.pending and self.frame in self.switches[profile.key][self.direction, self.pending]:
             self.direction, self.pending = self.pending, None
         frames = self.trajectories[profile.key][self.direction]

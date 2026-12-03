@@ -126,6 +126,8 @@ def load_design(design, remember=True):
     if design.per_leg:
         try:
             trot = SquroTrot(design)
+            for reason in trot.refused:
+                log.warning(f"Learned gait left out: {reason}")
         except ValueError as error:
             log.error(f"Trot disabled: {error}")
     control_panel.set_design(design.key)
@@ -365,10 +367,16 @@ while True:
                         else:
                             q8.move_all(*trot.stop(), False)
                             log.error("Could not send a trot frame; stopped.")
+                elif direction and not movement and getattr(trot.profile, 'forward_only', False):
+                    log.info(f"The {trot.profile.title} walks forward only: hold W.")
+                    movement = True
         elif switch_pressed and trot is not None:
             if trot.switch_gait():
                 gait = trot.profile
-                log.info(f"Gait: {gait.title}, {gait.stride:g} mm stride, {gait.cycle_s:.2f} s cycle.")
+                log.info(f"Gait: {gait.title}, {gait.stride:g} mm stride, {gait.cycle_s:.2f} s cycle, "
+                         f"~{gait.speed:.0f} mm/s.")
+                for warning in getattr(gait, 'warnings', ()):
+                    log.warning(f"{gait.title.capitalize()}: {warning}.")
             else:
                 log.info("Stop walking before switching gait.")
         elif input_handler.is_action_pressed('battery'):

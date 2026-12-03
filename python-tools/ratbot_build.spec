@@ -20,6 +20,7 @@ a = Analysis(
         ('docs/poses/biomimetic/*.png', 'docs/poses/biomimetic'),
         ('docs/Instruction_Default.jpg', 'docs'),
         ('docs/Instruction_Joystick.jpg', 'docs'),
+        ('ratbot/gaits/*.json', 'gaits'),    # learned gait tables, squro_gait.GAIT_DIR
     ],
     hiddenimports=[
         'numpy',
