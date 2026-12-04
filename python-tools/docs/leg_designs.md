@@ -232,9 +232,11 @@ there, wherever the legs actually are.
 
 ## Trot gaits (biomimetic legs)
 
-Once standing, hold **W/S** to walk and **A/D** to turn on the spot; release the
-keys and the legs ease back to the standing pose. **G** switches between the two
-gaits while stopped. Both have the Q8 trot's structure — sine-shaped swing, flat
+Once standing, hold **W** to walk and **S** to walk backward, **A/D** to turn on
+the spot; release the keys and the legs ease back to the standing pose. **G**
+switches the forward gait while stopped. **S** and **A/D** always play the
+backward and turning trot, which works where these two trots do not; see
+[Walking backward and turning](../README.md#walking-backward-and-turning-biomimetic-legs). Both have the Q8 trot's structure — sine-shaped swing, flat
 push back, FL with BR and FR with BL half a cycle apart, turning by running the
 sides in opposite directions — built per leg on each leg's own stance and solver.
 

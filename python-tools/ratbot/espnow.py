@@ -89,6 +89,8 @@ class q8_espnow:
         # Whole turns added to each joint's command, so commands land on the
         # turn the servo's reading is on (see set_turn_offsets).
         self.turn_offsets = [0] * 8
+        # Called with (model angles, move ms) for every leg command sent.
+        self.listeners = []
 
         # Initialize serial communication with ESP32-C3
         self.serialHandler = serial.Serial(self.DEVICENAME, self.BAUDRATE)
@@ -190,8 +192,13 @@ class q8_espnow:
         self.move_all(model_positions, 0, False)
         return self.enable_torque()
 
+    def add_listener(self, listener):
+        """listener(model angles, move ms) hears every leg command that goes out."""
+        self.listeners.append(listener)
+
     def move_all(self, joints_pos, dur = 0, record = True):
         # Expects 8 positions in deg. For example: [0, 90, 0, 90, 0, 90, 0, 90]
+        model_pos = list(joints_pos)
         try:
             joints_pos = [p + 360 * k for p, k in zip(joints_pos, self.turn_offsets)]
             # If record is true, the 9th element is set to value 2. Else 0.
@@ -200,6 +207,8 @@ class q8_espnow:
             self.serialHandler.write(cmd.encode())
         except:
             return False
+        for listener in self.listeners:
+            listener(model_pos, dur)
         return True
     
     def move_mirror(self, joint_pos, dur = 0):

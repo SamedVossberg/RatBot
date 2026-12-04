@@ -133,7 +133,7 @@ class HeadControlTests(Home):
 class TrotTests(unittest.TestCase):
     def test_every_frame_of_every_gait_keeps_every_margin(self):
         solvers = BIOMIMETIC.leg_solvers()
-        for profile in sg.PROFILES:
+        for profile in sg.PROFILES + (sg.REVERSE, sg.TURN):
             trajectories = sg.build_trot(BIOMIMETIC, profile)
             self.assertEqual(set(trajectories), set(sg.DIRECTIONS))
             for direction, frames in trajectories.items():
@@ -201,7 +201,7 @@ class TrotTests(unittest.TestCase):
             self.assertGreaterEqual(m['fold'], sg.MIN_FOLD)
 
     def test_direction_changes_wait_for_the_feet_to_meet(self):
-        for profile in sg.PROFILES:
+        for profile in sg.PROFILES + (sg.REVERSE, sg.TURN):
             trajectories = sg.build_trot(BIOMIMETIC, profile)
             n = len(trajectories['f'])
             for pair, frames in sg.direction_switches(trajectories).items():
@@ -213,14 +213,18 @@ class TrotTests(unittest.TestCase):
         clock = Clock()
         trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
         for profile in sg.PROFILES:
-            frames = trot.trajectories[profile.key]
-            n = len(frames['f'])
-            walking_step = max(max(abs(a - b) for a, b in zip(t[i], t[(i + 1) % n]))
-                               for t in frames.values() for i in range(n))
+            key = profile.key
             for old in sg.DIRECTIONS:
                 for new in sg.DIRECTIONS:
                     if old == new:
                         continue
+                    frames = trot.trajectories[key]
+                    n = len(frames[old])
+                    same_trot = (old, new) in trot.switches[key]
+                    self.assertEqual(same_trot, trot.sources[key][old] is trot.sources[key][new])
+                    family = [d for d in sg.DIRECTIONS if trot.sources[key][d] is trot.sources[key][old]]
+                    walking_step = max(max(abs(a - b) for a, b in zip(frames[d][i], frames[d][(i + 1) % n]))
+                                       for d in family for i in range(n))
                     for start in range(n):
                         trot.start_movement(old)
                         trot.tick()                                  # ease in
@@ -230,14 +234,27 @@ class TrotTests(unittest.TestCase):
                             sent.append(trot.tick()[0])
                         trot.start_movement(new)
                         self.assertEqual(trot.direction, old)       # not straight away
-                        for _ in range(n // 2 + 1):
+                        if same_trot:
+                            # One trot plays both: hand over where the feet meet.
+                            for _ in range(n // 2 + 1):
+                                clock.now += 1.0
+                                sent.append(trot.tick()[0])
+                            self.assertEqual(trot.direction, new, (key, old, new, start))
+                            for a, b in zip(sent, sent[1:]):
+                                self.assertLessEqual(max(abs(x - y) for x, y in zip(a, b)),
+                                                     walking_step + 1e-9, (key, old, new, start))
+                        else:
+                            # Another gait plays the new direction: ease to
+                            # standing, then into it as from a stop.
+                            before, after = trot.sources[key][old], trot.sources[key][new]
                             clock.now += 1.0
-                            sent.append(trot.tick()[0])
-                        self.assertEqual(trot.direction, new, (profile.key, old, new, start))
+                            self.assertEqual(trot.tick(), (trot.home, before.ease_ms))
+                            self.assertEqual(trot.direction, new)
+                            clock.now += 1.0
+                            self.assertEqual(trot.tick(), (frames[new][0], after.ease_ms))
+                            clock.now += 1.0
+                            self.assertEqual(trot.tick(), (frames[new][1], after.frame_ms))
                         self.assertIsNone(trot.pending)
-                        for a, b in zip(sent, sent[1:]):
-                            self.assertLessEqual(max(abs(x - y) for x, y in zip(a, b)),
-                                                 walking_step + 1e-9, (profile.key, old, new, start))
                         trot.stop()
             trot.switch_gait()
 
@@ -248,22 +265,33 @@ class TrotTests(unittest.TestCase):
         trot.start_movement('f')
         trot.tick()
         clock.now += 1.0
-        trot.tick()                                                 # frame 1, switches at 4 and 17
-        trot.start_movement('b')
+        trot.tick()
+        trot.start_movement('b')                                    # the backward trot
         self.assertEqual(trot.pending, 'b')
-        trot.start_movement('f')
+        trot.start_movement('f')                                    # taken back before a tick
         self.assertIsNone(trot.pending)
         for _ in range(30):
             clock.now += 1.0
-            trot.tick()
+            self.assertEqual(trot.tick()[1], sg.FAST.frame_ms)
         self.assertEqual(trot.direction, 'f')
+        trot.start_movement('l')                                    # turn trot 'l', then 'r'
+        trot.tick()
+        trot.tick()
+        clock.now += 1.0
+        trot.tick()
+        clock.now += 1.0
+        trot.tick()
+        self.assertEqual(trot.direction, 'l')
+        trot.start_movement('r')
         trot.start_movement('l')
+        self.assertIsNone(trot.pending)
+        trot.start_movement('r')
         trot.stop()
         self.assertIsNone(trot.pending)
 
     def test_diagonal_pairs_alternate_and_one_pair_is_always_down(self):
         solvers = BIOMIMETIC.leg_solvers()
-        for profile in sg.PROFILES:
+        for profile in sg.PROFILES + (sg.REVERSE, sg.TURN):
             frames = sg.build_trot(BIOMIMETIC, profile)['f']
             ground = [sg.walking_stance(s, i, profile)[1] for i, s in enumerate(solvers)]
 
@@ -277,7 +305,7 @@ class TrotTests(unittest.TestCase):
                 self.assertFalse(up[0] and up[1])     # never all four in the air
 
     def test_feet_travel_the_stride_around_the_reached_stance(self):
-        for profile in sg.PROFILES:
+        for profile in sg.PROFILES + (sg.REVERSE, sg.TURN):
             for leg, solver in enumerate(BIOMIMETIC.leg_solvers()):
                 centre = sg.walking_stance(solver, leg, profile)
                 shift = centre[0] - solver.spec.stance[0]
@@ -315,6 +343,56 @@ class TrotTests(unittest.TestCase):
         self.assertEqual(ms, sg.FAST.frame_ms)
         self.assertFalse(trot.start_movement('x'))
 
+    def test_every_gait_walks_backward_and_turns_with_their_own_trots(self):
+        clock = Clock()
+        trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
+        self.assertGreater(len(trot.profiles), 2)
+        for _ in trot.profiles:
+            key = trot.profile.key
+            for direction, own in (('b', sg.REVERSE), ('l', sg.TURN), ('r', sg.TURN)):
+                self.assertIs(trot.sources[key][direction], own)
+                frames = sg.build_trot(BIOMIMETIC, own)[direction]
+                self.assertEqual(trot.trajectories[key][direction], frames)
+                self.assertTrue(trot.start_movement(direction))
+                self.assertIs(trot.active, own)
+                self.assertEqual(trot.tick(), (frames[0], own.ease_ms))     # eased in from standing
+                clock.now += 1.0
+                self.assertEqual(trot.tick(), (frames[1], own.frame_ms))
+                self.assertEqual(trot.stop(), (trot.home, own.ease_ms))
+            self.assertIs(trot.active, trot.profile)
+            trot.switch_gait()
+        self.assertEqual(trot.current_gait, 'TROT')
+
+    def test_backward_and_turning_trots_were_chosen_for_this_robot(self):
+        # Longer strides than the fast trot, still lifted clear of servo sag.
+        for profile in (sg.REVERSE, sg.TURN):
+            self.assertGreaterEqual(profile.stride, sg.FAST.stride)
+            self.assertGreaterEqual(profile.lift, 16.0)
+            self.assertEqual(profile.depth, sg.STAND_DEPTH)                # walks where it stands
+
+
+@unittest.skipUnless(__import__('robot_view').available(), 'mujoco or the model files are not installed')
+class SimulatedWalkingTests(unittest.TestCase):
+    """S and A/D move the robot on the full MuJoCo model, with any gait selected."""
+
+    def walk(self, direction, **conditions):
+        import gait_sim
+        trot = sg.SquroTrot(BIOMIMETIC)
+        while not isinstance(trot.profile, sg.TableProfile):
+            trot.switch_gait()                          # a learned gait selected
+        return gait_sim.walk(trot, trot.profile.key, direction, seconds=3.0, **conditions)
+
+    def test_backs_up_and_turns_both_ways(self):
+        # As modelled, and with stiff servos on a slippery floor, where the
+        # fast trot's backward speed fell to a third.
+        for conditions in ({}, {'kp_scale': 1.5, 'friction': 0.6}):
+            back = self.walk('b', **conditions)
+            self.assertFalse(back['fell'])
+            self.assertLess(back['vx'], -80.0, conditions)
+            self.assertLess(abs(back['vy']), 15.0, conditions)          # straight back
+            self.assertGreater(self.walk('l', **conditions)['wz'], 10.0, conditions)
+            self.assertLess(self.walk('r', **conditions)['wz'], -10.0, conditions)
+
 
 class LearnedGaitTests(unittest.TestCase):
     def learned(self, trot):
@@ -330,7 +408,8 @@ class LearnedGaitTests(unittest.TestCase):
         self.assertEqual(speeds, sorted(speeds))
         self.assertGreater(speeds[-1], 4 * sg.FAST.speed)
         for p in learned:
-            self.assertEqual(set(trot.trajectories[p.key]), {'f'})
+            self.assertEqual(set(trot.trajectories[p.key]), set(sg.DIRECTIONS))
+            self.assertEqual(trot.trajectories[p.key]['f'], p.frames)
             m = sg.table_margins(BIOMIMETIC, trot.trajectories[p.key]['f'])
             self.assertGreaterEqual(m['change'], sg.CHANGE_POINT_MARGIN, p.key)
             self.assertGreaterEqual(m['clearance'], sg.MIN_CLEARANCE, p.key)
@@ -360,14 +439,12 @@ class LearnedGaitTests(unittest.TestCase):
         self.assertEqual(len(trot.refused), 1)
         self.assertIn('missing gait 0.10 m/s', trot.refused[0])
 
-    def test_learned_gait_eases_in_then_follows_the_clock_forward_only(self):
+    def test_learned_gait_eases_in_then_follows_the_clock(self):
         clock = Clock()
         trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
         while not isinstance(trot.profile, sg.TableProfile):
             self.assertTrue(trot.switch_gait())
         p = trot.profile
-        self.assertFalse(trot.start_movement('b'))         # forward only
-        self.assertFalse(trot.walking)
         self.assertTrue(trot.start_movement('fl'))         # a diagonal falls back to forward
         self.assertEqual(trot.tick(), (p.frames[0], p.ease_ms))
         self.assertIsNone(trot.tick())                     # waits out the ease
@@ -378,8 +455,6 @@ class LearnedGaitTests(unittest.TestCase):
         self.assertIsNone(trot.tick())                     # nothing new within the same 5 ms
         clock.now += 0.0123                                # a late loop skips a frame, not the beat
         self.assertEqual(trot.tick(), (p.frames[3], 0))
-        self.assertTrue(trot.start_movement('b'))          # walking: keeps going forward
-        self.assertEqual(trot.direction, 'f')
         clock.now += p.cycle_s + 0.005                     # wraps around the cycle
         self.assertEqual(trot.tick(), (p.frames[4], 0))
         self.assertFalse(trot.switch_gait())               # not while walking
@@ -387,6 +462,44 @@ class LearnedGaitTests(unittest.TestCase):
         for _ in range(len(trot.profiles) - trot.index):
             trot.switch_gait()
         self.assertEqual(trot.current_gait, 'TROT')        # G wraps round to the slow trot
+
+    def test_from_a_learned_gait_backward_passes_through_standing(self):
+        clock = Clock()
+        trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
+        while not isinstance(trot.profile, sg.TableProfile):
+            trot.switch_gait()
+        p = trot.profile
+        trot.start_movement('f')
+        trot.tick()
+        clock.now += p.ease_ms / 1000 + 0.012
+        self.assertEqual(trot.tick()[1], 0)                # streaming the table
+        self.assertTrue(trot.start_movement('b'))
+        self.assertEqual(trot.direction, 'f')              # not straight away
+        clock.now += 0.001
+        self.assertEqual(trot.tick(), (trot.home, p.ease_ms))
+        self.assertIsNone(trot.tick())                     # waits out the ease
+        backward = trot.trajectories[p.key]['b']
+        clock.now += p.ease_ms / 1000
+        self.assertEqual(trot.tick(), (backward[0], sg.REVERSE.ease_ms))
+        clock.now += sg.REVERSE.ease_ms / 1000
+        self.assertEqual(trot.tick(), (backward[1], sg.REVERSE.frame_ms))
+        self.assertEqual(trot.stop(), (trot.home, sg.REVERSE.ease_ms))
+
+    def test_a_stopped_learned_gait_starts_afresh_on_another_clock(self):
+        # gait_sim plays one trot in one simulation after another, each
+        # clock starting from zero.
+        clock = Clock()
+        trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
+        while not isinstance(trot.profile, sg.TableProfile):
+            trot.switch_gait()
+        p = trot.profile
+        for start in (10.0, 0.0):
+            clock.now = start
+            trot.start_movement('f')
+            trot.tick()
+            clock.now += p.ease_ms / 1000 + 0.006
+            self.assertEqual(trot.tick(), (p.frames[1], 0), start)
+            trot.stop()
 
     def test_learned_gait_send_rate_can_be_lowered(self):
         clock = Clock()
@@ -476,13 +589,20 @@ class GuiTests(Home):
                          (sg.standing_positions(BIOMIMETIC), quiet.ease_ms))      # eased back
         self.assertNotIn(sg.SLOW.frame_ms, [c[2] for c in moves])
 
-    def test_learned_gaits_do_not_walk_backward(self):
+    def test_with_a_learned_gait_selected_s_walks_backward(self):
         link = FakeLink(RESTING, SQURO_WALLS)
         held = lambda name, n: name == 'move' and 700 <= n <= 900
         self.run_gui(link, 950, held, script={12: key(pygame.K_t), 650: key(pygame.K_g),
                                               655: key(pygame.K_g)}, direction='b')
-        # Stand-up waypoints only (100 ms): no ease into the gait, no frames.
-        self.assertEqual({c[2] for c in link.calls if c[0] == 'move'}, {100})
+        backward = sg.build_trot(BIOMIMETIC, sg.REVERSE)['b']
+        moves = [c for c in link.calls if c[0] == 'move']
+        frames = [c for c in moves if c[2] == sg.REVERSE.frame_ms]
+        self.assertGreater(len(frames), 10, 'no backward frames were sent')
+        self.assertTrue(all(c[1] in backward for c in frames))
+        self.assertIn((backward[0], sg.REVERSE.ease_ms), [(c[1], c[2]) for c in moves])   # eased in
+        self.assertEqual((moves[-1][1], moves[-1][2]),
+                         (sg.standing_positions(BIOMIMETIC), sg.REVERSE.ease_ms))      # eased back
+        self.assertNotIn(0, [c[2] for c in moves])                 # no learned frames
 
     def test_head_arrows_stay_inside_the_limits(self):
         link = FakeLink(RESTING, SQURO_WALLS)

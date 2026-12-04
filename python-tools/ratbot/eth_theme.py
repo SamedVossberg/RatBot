@@ -77,6 +77,12 @@ CHASSIS_EDGE = ETH_GREY
 CHASSIS_SHADOW = shade(ETH_GREY, 20)
 BATTERY = shade(ETH_GREY, 40)
 
+# --- 3D model view --------------------------------------------------------
+# Lit surfaces render darker than their colour, so the floor sits a step
+# above the card it is drawn on; its 25 mm lines match the schematic grid.
+MODEL_FLOOR = shade(ETH_GREY, 62)
+MODEL_FLOOR_LINE = shade(ETH_GREY, 95)
+
 # --- Logger ---------------------------------------------------------------
 LOG_INFO = WHITE
 LOG_WARNING = tint(ETH_BRONZE, 75)

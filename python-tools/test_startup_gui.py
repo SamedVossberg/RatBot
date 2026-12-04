@@ -27,6 +27,7 @@ class FakeLink:
         self.angles, self.walls, self.silent = list(angles), walls, silent
         self.pending = []
         self.calls = []
+        self.listeners = []
         self.torque_on = False
         link = self
 
@@ -100,9 +101,14 @@ class FakeLink:
         self.torque_on = False
         return True
 
+    def add_listener(self, listener):
+        self.listeners.append(listener)
+
     def move_all(self, positions, duration=0, record=True):
         self.calls.append(('move', list(positions), duration))
         self.angles[:8] = list(positions)          # the servos follow
+        for listener in self.listeners:
+            listener(list(positions), duration)
         return True
 
     def move_mirror(self, pair, duration=0):

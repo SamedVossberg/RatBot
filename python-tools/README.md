@@ -48,15 +48,18 @@ robot on its feet and press **T** to stand up, **T** again to crouch. See
 While the robot stands, **G** steps through eight gaits, and only while it is
 not walking: the slow and fast trots, then six gaits learned in simulation
 (reinforcement learning, MuJoCo model of this robot), quietest first. Hold
-**W** to walk, and release it to ease back to standing.
+**W** to walk, and release it to ease back to standing. **S** walks backward
+and **A**/**D** turn on the spot whichever gait is selected (see
+[Walking backward and turning](#walking-backward-and-turning-biomimetic-legs)).
 
 | Gait | Speed in simulation | |
 |---|---|---|
 | learned quiet trot, 0.10 / 0.15 / 0.20 m/s | 105 / 162 / 216 mm/s | softest landings, all margins of the trots kept |
 | learned trot, 0.30 / 0.40 / 0.60 m/s | 309 / 410 / 598 mm/s | front and hind legs come within 11 to 13 mm (the trots keep 18) |
 
-- **Forward only.** The learned gaits walk straight ahead; S, A and D do
-  nothing with them.
+- **Forward.** The tables walk straight ahead. **S**, **A** and **D** play the
+  backward and turning trot instead; from walking forward the robot eases to
+  standing and then into the new direction.
 - **No feedback.** They play open loop and need no IMU or servo readings.
   Their heading can drift.
 - **How frames are sent.** Each gait is one cycle of joint frames at 200 Hz,
@@ -81,6 +84,56 @@ into the gait, must keep each leg on its own kinematic branch, clear of the
 change points and with elbows and knees clear of the floor. A gait that fails
 is left out, and the log says why.
 
+### Walking backward and turning (biomimetic legs)
+
+**S** walks backward and **A**/**D** turn on the spot with one trot, whichever
+gait **G** selected: 34 mm stride lifted 20 mm, a 0.36 s cycle, at the
+standing height and stride centres, so starting it does not slide the feet.
+The legs only move fore and aft, so the robot cannot step sideways: **A** and
+**D** turn it in place, which slides the stance feet sideways. Backing up and
+turning both need a quick, springy trot on this robot. The slow trot does
+neither, and the learned gaits only walk forward (played backwards, their
+tables drift sideways or fall). Changing between backward and the two turns
+while walking hands over where the feet meet; changing to or from forward
+passes through the standing pose.
+
+On the full MuJoCo model, over servo stiffness ×1, ×1.5 and ×2 and foot
+friction 0.4 to 1.2 (worst / median / best):
+
+| | backward (mm/s) | turning (deg/s) |
+|---|---|---|
+| backward and turning trot | 105 / 125 / 141 | 10 / 28 / 43 |
+| fast trot (played S, A, D before) | 35 / 100 / 107 | 8 / 25 / 33 |
+| slow trot (played S, A, D before) | −1 / 5 / 10 | 0 / 1 / 2 |
+
+The trot was picked from 185 safe trots simulated this way, by its worst
+case. Turning is slowest on a grippy floor. `ratbot/gait_sim.py` plays the
+GUI's gaits on the model exactly as they are sent to the robot; run it to
+check a gait change before trying it on the robot (it needs `mujoco`):
+
+```bash
+venv/bin/python ratbot/gait_sim.py                     # every gait, every direction
+venv/bin/python ratbot/gait_sim.py --kp 2 --friction 0.4
+```
+
+### 3D model view (biomimetic legs)
+
+With biomimetic legs fitted, the picture is the robot's MuJoCo model, the one
+the simulation and the learned gaits use, built from the Fusion document
+(`ratbot/model/`). It shows the pose last sent to the robot: standing up,
+walking, turning, lying down and the head. Each command reaches its target
+over its move time, as the servos do. While the legs are released it shows the
+angles read back from the servos, once there is a reading. The body rests on
+its lowest front and hind feet; nothing is simulated, so the robot walks on
+the spot. Drag the picture to turn the view, scroll to zoom, double-click to
+reset.
+
+The view needs `mujoco` (in `requirements.txt`). Without it, or without
+OpenGL, the GUI shows the schematic picture as before and the log says why.
+It renders on its own thread at 30 frames a second; on an M1 Pro the GUI loop
+kept 159 of its 160 iterations a second. `ratbot/model/README.md` says how to
+update the model after a new Fusion export.
+
 Press **L** to change the leg design. The picker lists Q8, Full range and
 Biomimetic; Up/Down choose, Enter starts the attachment calibration for that
 design, Esc cancels without changing anything. Calibration drives every joint
@@ -89,10 +142,11 @@ Support the robot first: the feet leave the ground and torque is held until you
 press Enter or Esc. See [Leg designs and attachment calibration](docs/leg_designs.md)
 for the geometry, the mounting poses and the head-servo wiring.
 
-The GUI includes a picture for all eight gaits, sitting and rearing, **for each
-leg design**. The picture follows **G**, **P** and **U**, and returns to the
-selected gait after lowering; fitting a different design through **L** swaps the
-whole set, along with that design's gait table and static poses. These are
+Where the 3D view is not shown (Q8 legs, or no MuJoCo), the GUI shows
+pictures: one for all eight gaits, sitting and rearing, **for each leg
+design**. The picture follows **G**, **P** and **U**, and returns to the
+selected gait after lowering; fitting a different design through **L** swaps
+the whole set, along with that design's gait table and static poses. These are
 illustrations of the commanded geometry, not live measurements. Regenerate
 every design's pictures after changing gait or pose parameters:
 

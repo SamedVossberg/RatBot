@@ -137,6 +137,41 @@ flow.detector.record('BIOMIMETIC')
 startup_frame(flow, 'gui_startup_detected.png')
 
 panel.set_design('BIOMIMETIC')
-frame('TROT', StandUp(BIOMIMETIC, legs), [(stamp, 'INFO', 'Biomimetic legs. Set the robot down on '
-                                          'its feet, then press T to stand up.')], 'gui_stand_mode.png')
+import squro_gait
+from head_control import HeadControl
+from robot_view import RobotView
+
+
+def model_frame(pose, messages, name, positions=None, trot=None, head=None):
+    """A stand-mode frame once the 3D view (when MuJoCo is there) shows ``positions``."""
+    if positions is not None:
+        panel.robot_command(positions, 0)
+    if head is not None and panel.robot_view is not None:
+        panel.robot_view.follow_head(head)
+        panel.robot_view.head(head.angle, 0)
+    if panel.robot_view is not None:
+        panel.robot_view.next_frame(timeout=10.0)
+    Q8Logger._message_log = list(messages)
+    window.fill(eth.BACKGROUND)
+    panel.draw(window, 'TROT', pose, trot=trot, head=head)
+    Q8Logger.render_pygame_messages()
+    pygame.display.flip()
+    pygame.image.save(window, str(HERE / name))
+    print(f'wrote {name} ({panel.active_preview})')
+
+
+released = StandUp(BIOMIMETIC, legs)
+model_frame(released, [(stamp, 'INFO', 'Biomimetic legs. Set the robot down on its feet, then press T '
+                        'to stand up.')], 'gui_stand_mode.png', RobotView.rest_pose(BIOMIMETIC))
+
+# Walking backward, head turned: the 3D view in the pose last sent.
+standing = StandUp(BIOMIMETIC, legs)
+standing.stage, standing.active = 'standing', True
+trot = squro_gait.SquroTrot(BIOMIMETIC)
+trot.start_movement('b')
+head = HeadControl(_Bench())
+head.angle = 12.0
+model_frame(standing, [(stamp, 'INFO', 'Standing up...')], 'gui_model_walk.png',
+            trot.trajectories[trot.current_gait]['b'][3], trot, head)
+panel.close()
 pygame.quit()

@@ -27,7 +27,8 @@ from leg_designs import LEG_DESIGNS, design_for
 from leg_detection import LegDetector, head_limits, save_last_design
 from head_control import HeadControl
 from squro_gait import SquroTrot
-from stand_up import StandUp, FULL_PWM
+from stand_up import StandUp, FULL_PWM, model_angles
+import robot_view
 from startup_flow import StartupFlow
 
 # Pygame config
@@ -104,6 +105,9 @@ control_panel = ControlPanel(get_resource_path(os.path.join('docs', 'poses')),
                              use_joystick, joystick_mapping)
 
 q8 = q8_espnow(com_port)
+# The 3D model view shows every leg command as it goes out.
+q8.add_listener(control_panel.robot_command)
+view_problem_logged = False
 calibration = LegCalibration(q8)
 head = HeadControl(q8)
 
@@ -149,6 +153,8 @@ def begin_operation(design):
     else:
         # Torque stays off: the legs are released until the user stands it up.
         log.info(f'{design.title} legs. Set the robot down on its feet, then press T to stand up.')
+        if not robot_view.available():
+            log.info('Install mujoco (pip install mujoco) to see the 3D model instead of the schematic.')
 
 def refit(design):
     """After leg calibration: the new design is held at its mounting pose."""
@@ -159,6 +165,7 @@ def refit(design):
         move_xy(pos_x, pos_y, 1000)
     else:
         stand_up.hold(design.mount_positions())    # restores full output itself
+        control_panel.robot_measured(design.mount_positions())    # what the 3D view shows
     log.info(f"{design.title} legs fitted.")
 
 def advance_calibration():
@@ -259,6 +266,7 @@ while True:
             or (not calibration.active and input_handler.is_action_pressed('exit'))):
         break
 
+    control_panel.handle_mouse(events)
     calibration.update()
     if not calibration.active:
         # Head: arrows turn it inside its collision limits, Down centres it.
@@ -333,6 +341,10 @@ while True:
                        head=head, trot=trot)
     Q8Logger.render_pygame_messages()  # Draw logger on top
     pygame.display.flip()
+    view = control_panel.robot_view
+    if view is not None and view.error and not view_problem_logged:
+        log.warning(f"3D model view stopped ({view.error}); showing the schematic.")
+        view_problem_logged = True
 
     if calibration.blocks_movement():
         # Torque holds the mounting pose; nothing else may command the joints.
@@ -367,9 +379,6 @@ while True:
                         else:
                             q8.move_all(*trot.stop(), False)
                             log.error("Could not send a trot frame; stopped.")
-                elif direction and not movement and getattr(trot.profile, 'forward_only', False):
-                    log.info(f"The {trot.profile.title} walks forward only: hold W.")
-                    movement = True
         elif switch_pressed and trot is not None:
             if trot.switch_gait():
                 gait = trot.profile
@@ -476,6 +485,11 @@ while True:
     # Drain replies while sitting as well as while operating a gait.
     replies, lines = drain()
     for reply in replies:
+        if (reply['kind'] == 'telemetry' and fitted_design.per_leg and not q8.torque_on and
+                all(reply['servos'].get(11 + i, {}).get('responding') for i in range(8))):
+            # Released legs: the 3D view shows where they actually are.
+            control_panel.robot_measured(model_angles(
+                fitted_design, [reply['servos'][11 + i]['deg'] for i in range(8)]))
         calibration.feed(reply)
         if stand_up is not None:
             stand_up.feed(reply)
@@ -491,6 +505,7 @@ while True:
 if startup is not None and startup.stage == 'detecting':
     q8.abort_probe()
 q8.disable_torque()
+control_panel.close()
 if joystick:
     joystick.quit()
 pygame.quit()

@@ -9,19 +9,23 @@ Output:
     dist/ratbot.exe - Single file executable
 """
 
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+
 block_cipher = None
 
 a = Analysis(
     ['ratbot/operate.py'],
     pathex=[],
-    binaries=[],
+    binaries=collect_dynamic_libs('mujoco'),
     datas=[
         ('docs/poses/q8/*.png', 'docs/poses/q8'),
         ('docs/poses/biomimetic/*.png', 'docs/poses/biomimetic'),
         ('docs/Instruction_Default.jpg', 'docs'),
         ('docs/Instruction_Joystick.jpg', 'docs'),
         ('ratbot/gaits/*.json', 'gaits'),    # learned gait tables, squro_gait.GAIT_DIR
-    ],
+        ('ratbot/model/rat_robot.xml', 'model'),         # 3D view, robot_view.MODEL_DIR
+        ('ratbot/model/meshes/*.stl', 'model/meshes'),
+    ] + collect_data_files('mujoco'),
     hiddenimports=[
         'numpy',
         'scipy',
@@ -30,6 +34,7 @@ a = Analysis(
         'serial',
         'serial.tools',
         'serial.tools.list_ports',
+        'mujoco',
     ],
     hookspath=[],
     hooksconfig={},

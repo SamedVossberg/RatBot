@@ -1,9 +1,11 @@
-"""Trot gaits for the biomimetic (SQuRo) legs: a slow test trot and a fast one.
+"""Trot gaits for the biomimetic (SQuRo) legs: the forward gaits G steps
+through, and the backward and turning trot that every one of them uses.
 
-Both follow the Q8 trot (gait_generator.generate_trot_trajectories): each foot
-swings forward on a sine-shaped lift, then pushes back flat along the ground;
-FL with BR and FR with BL move together, the two pairs half a cycle apart; and
-turning on the spot runs the left and right sides in opposite directions.
+The trots follow the Q8 trot (gait_generator.generate_trot_trajectories):
+each foot swings forward on a sine-shaped lift, then pushes back flat along
+the ground; FL with BR and FR with BL move together, the two pairs half a
+cycle apart; and turning on the spot runs the left and right sides in opposite
+directions.
 
 They are built per leg: each foot path is centred on that leg's own stance and
 turned into joint angles with that leg's own solver. The stride window can be
@@ -42,14 +44,27 @@ screws and overshoot:
 and the inverse kinematics must stay on the leg's own branch. A gait that fails
 any of these refuses to load and says why.
 
-A change of direction while walking is handed over only where the two
-directions' trajectories meet (direction_switches), never as a jump between
-them: every frame sent is then a checked one, and no step is larger than the
-gait's own.
+G selects the forward gait: the slow and fast trots, then the learned gaits
+(LEARNED, TableProfile), tables of joint frames exported from the
+reinforcement-learning training, quietest first and fastest last. Walking
+backward (S) and turning on the spot (A, D) always play a trot of their own,
+REVERSE (also named TURN), whichever gait is selected. The legs only move fore and aft,
+so turning slides the stance feet sideways and takes a quick, springy gait,
+and so does walking backward on this robot. On the full MuJoCo model
+(gait_sim.py) the slow trot hardly walks backward (-1 to 10 mm/s) and does not
+turn (0 to 2 deg/s), the fast trot's backward speed falls to 35 mm/s on some
+floors and servo stiffnesses, and the learned gaits only walk forward (their
+tables replayed backwards drift sideways or fall). REVERSE was picked from 185
+safe trots simulated on that model, by its worst result over servo stiffness
+and foot friction; see its comment.
 
-After the two trots, G steps through the learned gaits (LEARNED, TableProfile):
-tables of joint frames exported from the reinforcement-learning training,
-forward only, quietest first and fastest last.
+A change of direction while walking is handed over where the two directions'
+trajectories meet (direction_switches) when one trot plays both, never as a
+jump between them: every frame sent is then a checked one, and no step is
+larger than the gait's own. Between directions played by different gaits
+(forward with the fast trot, then backward) the robot passes through the
+standing pose: it eases to standing, then eases into the new direction, as
+from a stop.
 """
 
 import json
@@ -124,6 +139,23 @@ FAST = GaitProfile('TROT_FAST', 'fast trot', stride=32.0, lift=22.0, swing=9, st
                    frame_ms=20, ease_ms=500, reach_front=STAND_REACH_FRONT,
                    reach_hind=STAND_REACH_HIND, depth=STAND_DEPTH)
 PROFILES = (SLOW, FAST)
+# Walking backward and turning on the spot, whatever gait G selects: a quick
+# trot on the standing stance, 34 mm stride lifted 20 mm, 0.36 s cycle with
+# 10 of 18 frames on the ground. Picked from 185 safe trots simulated on
+# the full MuJoCo model (gait_sim.py) for its worst case over servo stiffness
+# and foot friction, then checked over stiffness x1, x1.5 and x2 and friction
+# 0.4, 0.6, 0.8 and 1.2: it backs up at 105 to 141 mm/s in every case (the
+# fast trot: 35 to 107), straight (under 5 mm/s sideways), and turns at 10 to
+# 44 deg/s either way (the fast trot: 8 to 33). Turning is slowest on a grippy
+# floor, where the stance feet have to slide sideways.
+REVERSE = GaitProfile('REVERSE', 'backward and turning trot', stride=34.0, lift=20.0, swing=8,
+                      stance=10, frame_ms=20, ease_ms=500, reach_front=STAND_REACH_FRONT,
+                      reach_hind=STAND_REACH_HIND, depth=STAND_DEPTH)
+# One trot plays backward and both turns, so walking hands over between them
+# where the feet meet, without stopping.
+TURN = REVERSE
+# The trot that plays each direction other than forward.
+OTHER_DIRECTIONS = {'b': REVERSE, 'l': TURN, 'r': TURN}
 
 # Learned gaits, played after the two trots: (file in gaits/, command speed in
 # m/s, title). The tables come from robot/rl/tools/ratbot_gait.py; the quiet
@@ -150,7 +182,7 @@ TABLE_SEND_MS = 0.0
 
 
 class TableProfile:
-    """A learned gait: one cycle of joint frames, played open loop, forward only.
+    """A learned gait: one cycle of joint frames, played open loop, forward.
 
     The policies behind the tables saw only the speed command and a gait clock,
     so a table needs nothing back from the robot: no IMU, no servo readings.
@@ -160,8 +192,6 @@ class TableProfile:
     instead of slowing the gait. Training held each target for 20 ms, so a
     skipped 5 ms frame stays well inside what the policy saw.
     """
-
-    forward_only = True
 
     def __init__(self, filename, vx, title, ease_ms=500, directory=GAIT_DIR):
         with open(os.path.join(directory, filename)) as f:
@@ -422,9 +452,14 @@ def direction_switches(trajectories):
 
 
 class SquroTrot:
-    """GaitManager-like driver over the gait profiles, paced by the clock."""
+    """GaitManager-like driver over the gait profiles, paced by the clock.
 
-    def __init__(self, design, clock=None, profiles=None):
+    ``profile`` is the gait G selected; it plays forward. ``sources[key]``
+    names the gait that plays each direction of it (``others``, by default
+    REVERSE and TURN), and ``active`` the one playing now.
+    """
+
+    def __init__(self, design, clock=None, profiles=None, others=None):
         """``profiles`` defaults to the two trots plus every learned gait that
         loads; a learned gait that does not is left out, with the reason in
         ``refused``. An unsafe trot still raises ValueError."""
@@ -437,17 +472,36 @@ class SquroTrot:
                     profiles.append(TableProfile(filename, vx, title))
                 except (OSError, ValueError, KeyError) as error:
                     self.refused.append(f'{title} {vx:.2f} m/s: {error}')
-        self.profiles, self.trajectories, self.switches = [], {}, {}
+        others = OTHER_DIRECTIONS if others is None else others
+        built, meets = {}, {}
+
+        def trot(p):
+            if p.key not in built:
+                built[p.key] = build_trot(design, p)
+                meets[p.key] = direction_switches(built[p.key])
+            return built[p.key]
+
+        for p in others.values():
+            trot(p)
+        self.profiles, self.trajectories, self.sources, self.switches = [], {}, {}, {}
         for p in profiles:
             if isinstance(p, TableProfile):
                 try:
-                    self.trajectories[p.key] = build_table(design, p)
+                    forward = build_table(design, p)['f']
                 except ValueError as error:
                     self.refused.append(str(error))
                     continue
             else:
-                self.trajectories[p.key] = build_trot(design, p)
-                self.switches[p.key] = direction_switches(self.trajectories[p.key])
+                forward = trot(p)['f']
+            sources = dict(others, f=p)
+            self.sources[p.key] = sources
+            self.trajectories[p.key] = {d: forward if d == 'f' else trot(sources[d])[d]
+                                        for d in DIRECTIONS}
+            # Directions one trot plays hand over where they meet; the others
+            # pass through the standing pose (tick).
+            self.switches[p.key] = {(a, b): meets[sources[a].key][a, b]
+                                    for a in DIRECTIONS for b in DIRECTIONS
+                                    if a != b and sources[a] is sources[b]}
             self.profiles.append(p)
         self.home = standing_positions(design)
         self.clock = clock or time.monotonic
@@ -462,6 +516,13 @@ class SquroTrot:
     @property
     def profile(self):
         return self.profiles[self.index]
+
+    @property
+    def active(self):
+        """The gait playing now: the selected one, or REVERSE or TURN."""
+        if self.direction is None:
+            return self.profile
+        return self.sources[self.profile.key][self.direction]
 
     @property
     def current_gait(self):
@@ -483,10 +544,6 @@ class SquroTrot:
         direction = FALLBACK.get(direction, direction)
         if direction not in DIRECTIONS:
             return False
-        if direction not in self.trajectories[self.profile.key]:
-            # A forward-only gait does not start the other way; walking, it
-            # keeps going until the keys are released.
-            return self.walking
         if self.direction is None:
             # From standing: ease to the first frame instead of jumping to it.
             self._easing = True
@@ -504,30 +561,41 @@ class SquroTrot:
         now = self.clock()
         if now < self._next:
             return None
-        profile = self.profile
+        key = self.profile.key
+        source = self.active
         if self._easing:
             self._easing = False
-            self._next = now + profile.ease_ms / 1000.0
-            return self.trajectories[profile.key][self.direction][self.frame], profile.ease_ms
-        if isinstance(profile, TableProfile):
+            self._next = now + source.ease_ms / 1000.0
+            return self.trajectories[key][self.direction][self.frame], source.ease_ms
+        if self.pending and (self.direction, self.pending) not in self.switches[key]:
+            # Another gait plays the new direction: ease to standing, then
+            # into the new direction as from a stop.
+            self.direction, self.pending = self.pending, None
+            self.frame = 0
+            self._easing = True
+            self._next = now + source.ease_ms / 1000.0
+            return list(self.home), source.ease_ms
+        frames = self.trajectories[key][self.direction]
+        if isinstance(source, TableProfile):
             # Paced by the clock from the end of the ease, where frame 0 is
             # reached; sent with move time 0, as the policy was trained.
-            frames = self.trajectories[profile.key][self.direction]
-            index = int((now - self._next) * 1000.0 / profile.frame_ms) % len(frames)
+            index = int((now - self._next) * 1000.0 / source.frame_ms) % len(frames)
             if index == self.frame or now - self._sent < TABLE_SEND_MS / 1000.0:
                 return None
             self.frame, self._sent = index, now
             return frames[index], 0
-        if self.pending and self.frame in self.switches[profile.key][self.direction, self.pending]:
+        if self.pending and self.frame in self.switches[key][self.direction, self.pending]:
             self.direction, self.pending = self.pending, None
-        frames = self.trajectories[profile.key][self.direction]
+            frames = self.trajectories[key][self.direction]
         self.frame = (self.frame + 1) % len(frames)
-        self._next = now + profile.frame_ms / 1000.0
-        return frames[self.frame], profile.frame_ms
+        self._next = now + source.frame_ms / 1000.0
+        return frames[self.frame], source.frame_ms
 
     def stop(self):
         """Back to the standing pose: (positions, move_ms)."""
+        ease = self.active.ease_ms
         self.direction = None
         self.pending = None
         self.frame = 0
-        return list(self.home), self.profile.ease_ms
+        self._sent = -math.inf
+        return list(self.home), ease

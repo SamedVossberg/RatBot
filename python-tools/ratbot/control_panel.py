@@ -9,12 +9,21 @@ from pose_preview import DESCRIPTIONS, PREVIEW_SIZE, make_preview, preview_key
 from startup_panel import StartupPanel, diagnosis_body
 
 WINDOW_SIZE = (1280, 800)
+# Where the picture (gait illustration or the 3D model) sits in the window.
+PICTURE = pygame.Rect((440, 158), PREVIEW_SIZE)
+DIRECTION_NAMES = {'f': 'forward', 'b': 'backward', 'l': 'turning left', 'r': 'turning right'}
+# Over the 3D view while walking; forward names the gait G selected.
+WALKING_TITLES = {'b': 'Walking backward', 'l': 'Turning left', 'r': 'Turning right'}
+STAGE_TITLES = {'released': 'Legs released', 'measuring': 'Reading the joints',
+                'capping': 'Setting servo output', 'rising': 'Standing up', 'standing': 'Standing',
+                'lowering': 'Lying down', 'crouched': 'Crouched', 'checking': 'Checking the joints'}
+DOUBLE_CLICK_S = 0.4
 
 
 class ControlPanel:
     def __init__(self, assets_dir, use_joystick=False, joystick_mapping=None,
-                 design_key=DEFAULT_DESIGN):
-        self.fonts = {size: pygame.font.Font(None, size) for size in (18, 20, 23, 26, 32)}
+                 design_key=DEFAULT_DESIGN, model_view=True):
+        self.fonts = {size: pygame.font.Font(None, size) for size in (18, 20, 23, 26, 32, 44)}
         self.assets_root = Path(assets_dir)
         self._sets = {}
         self.design_key = design_key
@@ -26,6 +35,12 @@ class ControlPanel:
         self.controls = self._make_controls(use_joystick, joystick_mapping, design_for(design_key))
         self.startup_controls = self._make_startup_controls()
         self.active_preview = None
+        # The live MuJoCo model replaces the schematic for legs it models; it
+        # starts on the first frame that shows it (see _model_view).
+        self.model_view_enabled = model_view
+        self.robot_view = None
+        self._drag = None
+        self._last_click = -1.0
 
     def _load(self, design_key):
         """Pictures for one leg design, cached so a swap back is instant."""
@@ -54,9 +69,64 @@ class ControlPanel:
 
     def set_design(self, design_key):
         """Show the fitted design's pictures from now on."""
+        if self.robot_view is not None and self.robot_view.design.key != design_key:
+            self.robot_view.close()
+            self.robot_view = None
         self.design_key = design_key
         self.previews = self._load(design_key)
         self.controls = self._make_controls(self._joystick, self._mapping, design_for(design_key))
+
+    def _model_view(self, design):
+        """The running 3D view for this design, started on first use. None for
+        a design without a model, and from then on if MuJoCo or the model
+        files are missing or the view failed: the schematic stays."""
+        if not (self.model_view_enabled and design.per_leg):
+            return None
+        if self.robot_view is None:
+            from robot_view import RobotView
+            self.robot_view = RobotView.create(design, size=PREVIEW_SIZE)
+            if self.robot_view is None:
+                self.model_view_enabled = False
+                return None
+        return None if self.robot_view.error else self.robot_view
+
+    def robot_command(self, positions, move_ms):
+        """q8_espnow listener: the 3D view shows every leg command sent."""
+        view = self._model_view(design_for(self.design_key))
+        if view is not None:
+            view.legs(positions, move_ms)
+
+    def robot_measured(self, positions):
+        """Joint angles read back from the servos, in model terms."""
+        view = self._model_view(design_for(self.design_key))
+        if view is not None:
+            view.measured(positions)
+
+    def handle_mouse(self, events):
+        """Drag on the 3D view to turn it, scroll to zoom, double-click to reset."""
+        view = self.robot_view
+        if view is None or self.active_preview != 'MODEL':
+            self._drag = None
+            return
+        for event in events:
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and PICTURE.collidepoint(event.pos):
+                now = pygame.time.get_ticks() / 1000.0
+                if now - self._last_click < DOUBLE_CLICK_S:
+                    view.reset_camera()
+                self._last_click = now
+                self._drag = event.pos
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self._drag = None
+            elif event.type == pygame.MOUSEMOTION and self._drag is not None:
+                view.orbit(event.pos[0] - self._drag[0], event.pos[1] - self._drag[1])
+                self._drag = event.pos
+            elif event.type == pygame.MOUSEWHEEL and PICTURE.collidepoint(pygame.mouse.get_pos()):
+                view.zoom(event.y)
+
+    def close(self):
+        if self.robot_view is not None:
+            self.robot_view.close()
+            self.robot_view = None
 
     def _standing_picture(self, design):
         """The per-leg standing picture, drawn once per design."""
@@ -80,7 +150,7 @@ class ControlPanel:
             # Gaits and the sit/rear/greet poses were built for a single leg
             # model; legs whose hind pair differs get the per-leg stand-up and
             # test trot, the head, and nothing single-model.
-            rows = [(keys(('forward', 'backward')), 'Walk (trot)'),
+            rows = [(keys(('forward',)), 'Walk (selected gait)'), (keys(('backward',)), 'Walk backward'),
                     (keys(('left', 'right')), 'Turn on the spot'), head_row]
             actions = [('stand', 'Stand up / lie down'), ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
@@ -136,7 +206,7 @@ class ControlPanel:
             return self._draw_calibration(window, calibration)
         design = design_for(self.design_key)
         if not design.supports_gaits:
-            return self._draw_stand_mode(window, design, pose)
+            return self._draw_stand_mode(window, design, pose, head)
         name = preview_key(gait, pose.active, pose.POSE_NAME)
         self.active_preview = name
         window.blit(self.controls, (20, 158))
@@ -190,9 +260,13 @@ class ControlPanel:
         colour = eth.TEXT_SECONDARY if head.measured else eth.LOG_WARNING
         self._text(window, head.label(), 20, colour, (444, 128))
 
-    def _draw_stand_mode(self, window, design, pose):
+    def _draw_stand_mode(self, window, design, pose, head=None):
         self.active_preview = 'STANDING'
         window.blit(self.controls, (20, 158))
+        view = self._model_view(design)
+        if view is not None and head is not None:
+            view.follow_head(head)
+        frame = view.surface() if view is not None else None
         if getattr(pose, 'stage', None) == 'failed':
             diagnosis = pose.diagnosis
             card = (self.startup_view.render_card('STOPPED', diagnosis.title, diagnosis_body(diagnosis))
@@ -200,25 +274,48 @@ class ControlPanel:
                     self.startup_view.render_card('STOPPED', 'Checking the servos',
                                                   f'{pose.error[0].upper()}{pose.error[1:]}. Reading '
                                                   'every servo back to find out why...'))
-            window.blit(card, (440, 158))
+            window.blit(card, PICTURE.topleft)
+        elif frame is not None:
+            self.active_preview = 'MODEL'
+            window.blit(frame, PICTURE.topleft)
+            self._model_overlay(window, design, pose)
         else:
-            window.blit(self._standing_picture(design), (440, 158))
+            window.blit(self._standing_picture(design), PICTURE.topleft)
         self._text(window, f'Fitted legs: {design.title}', 23, eth.TEXT_SECONDARY, (444, 652))
         trot = getattr(self, '_trot', None)
         if trot is None:
             note = 'Front and hind legs follow their own models. No trot for these legs.'
         else:
-            gait = trot.profile
-            spec = f'{gait.stride:g} mm stride, {gait.cycle_s:.2f} s cycle, ~{gait.speed:.0f} mm/s'
+            # While walking, the gait playing: the selected one forward,
+            # the backward or turning trot otherwise.
+            gait = trot.active
+            spec = f'{gait.stride:g} mm stride, {gait.cycle_s:.2f} s cycle'
+            if trot.direction in (None, 'f', 'b'):
+                spec += f', ~{gait.speed:.0f} mm/s'
             if trot.walking:
-                name = {'f': 'forward', 'b': 'backward', 'l': 'turning left', 'r': 'turning right'}[trot.direction]
-                note = f'{gait.title.capitalize()} {name}: {spec}. Release the keys to stop.'
-            elif getattr(gait, 'forward_only', False):
-                note = f'{gait.title.capitalize()} ({spec}). W walks forward, G switches gait.'
+                name = DIRECTION_NAMES[trot.direction]
+                note = f'{gait.title.capitalize()}, {name}: {spec}. Release the keys to stop.'
             else:
                 note = f'{gait.title.capitalize()} ({spec}). W/S walk, A/D turn, G switches gait.'
         self._text(window, note, 20, eth.TEXT_MUTED, (444, 684))
         self._status(window, pose.label())
+
+    def _model_overlay(self, window, design, pose):
+        """Labels over the 3D view, laid out like the schematic pictures."""
+        x, y = PICTURE.topleft
+        trot = getattr(self, '_trot', None)
+        stage = getattr(pose, 'stage', None)
+        if stage == 'standing' and trot is not None and trot.walking:
+            title = WALKING_TITLES.get(trot.direction, f'{trot.profile.title.capitalize()}, forward')
+        else:
+            title = STAGE_TITLES.get(stage, 'Standing')
+        self._text(window, 'MUJOCO MODEL', 18, eth.ACCENT, (x + 28, y + 23))
+        self._text(window, title, 44, eth.TEXT_PRIMARY, (x + 28, y + 47))
+        self._text(window, 'The simulation model from Fusion, in the pose last sent to the robot.',
+                   23, eth.TEXT_SECONDARY, (x + 28, y + 95))
+        self._text(window, design.title.upper() + ' LEG', 18, eth.TEXT_MUTED, (x + 628, y + 23))
+        self._text(window, 'Drag to turn  /  scroll to zoom  /  double-click to reset', 18,
+                   eth.TEXT_MUTED, (x + 28, y + PICTURE.height - 30))
 
     def _draw_calibration(self, window, calibration):
         self.active_preview = calibration.POSE_NAME

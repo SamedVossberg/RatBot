@@ -33,7 +33,7 @@ The [RatBot parts list](docs/instructions/ratbot_parts.md) gives the print quant
 | [`firmware/ratbot_controller`](firmware/ratbot_controller) | Firmware for the USB dongle that relays commands from the laptop |
 | [`firmware/ratbot_motor_config`](firmware/ratbot_motor_config) | The [guided RatBot assembly](firmware/ratbot_motor_config/ASSEMBLE_SQURO.md) (servo setup, head and legs), and tools for [replacing a single servo](firmware/ratbot_motor_config/REPLACE_ID18.md) |
 | [`firmware/ratbot_servo_diagnostics`](firmware/ratbot_servo_diagnostics) | Read-only servo bus diagnostics and bounded tests of a single servo |
-| [`python-tools`](python-tools) | The control GUI: gaits on keyboard or joystick, sitting and rearing poses, pose previews |
+| [`python-tools`](python-tools) | The control GUI: gaits on keyboard or joystick, sitting and rearing poses, a live 3D view of the robot's MuJoCo model |
 | [`docs/instructions`](docs/instructions) | Sourcing, assembly and software setup guides from Q8bot, plus the [RatBot parts list](docs/instructions/ratbot_parts.md) |
 
 ## Getting Started
@@ -55,9 +55,9 @@ python operate.py
 [Software Setup](docs/instructions/software_setup.md) covers pairing and troubleshooting. The [python-tools README](python-tools/README.md) describes the sitting (**P**) and rearing (**U**) poses, fault recovery (**X**) and the tests that run without hardware.
 
 <p align="center">
-  <img src="python-tools/docs/gui/gui_walk.png" alt="RatBot control GUI" width="80%">
+  <img src="python-tools/docs/gui/gui_model_walk.png" alt="RatBot control GUI" width="80%">
   <br>
-  <em>The control GUI. Its previews still draw the Q8bot legs, see Status.</em>
+  <em>The control GUI walking backward: the robot's MuJoCo model, built from the Fusion design, in the pose last sent to the robot.</em>
 </p>
 
 ## Credits and License
