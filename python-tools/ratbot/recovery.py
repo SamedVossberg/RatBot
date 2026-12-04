@@ -1,0 +1,75 @@
+"""Getting up after a fall, for the biomimetic (SQuRo) legs (F).
+
+The robot has no IMU, so it cannot tell how it lies. One open-loop motion has to
+work from its back and from either side:
+
+1. It holds a pose (every crank towards the low end of its travel) for 1.5 s.
+   Lying on its side, the robot then rolls onto its back; lying on its back, it
+   stays there.
+2. The legs then roll it over a side and onto its feet, ending in the CAD stance.
+   StandUp then raises it to the standing pose as after T.
+
+The motion was found by a search on the full MuJoCo model
+(robot/rl/tools/recovery_table.py), which scored every candidate from the back
+and both sides under random foot friction, servo stiffness, solver settings and
+starting tilt, so a motion that only works in one of them was not kept. The
+table records how often it stood on a fixed grid of those conditions, per start.
+
+The learned stand-up policy (robot/rl, Rat-Recovery-Flat) is not used: it reads
+gravity and the gyro, and its motion crosses the legs and folds the knees to
+7 deg, which the training model, without collision geometry on the pushrods and
+cranks, did not stop.
+
+Every frame keeps the trots' limits (squro_gait): each leg on its own inverse-
+kinematics branch, 25 deg from a change point, elbows and knees folded no
+tighter than 40 deg, front and hind legs 18 mm apart. The floor clearance does
+not apply to a robot that lies down. A table that breaks one does not load.
+Frames go out like the learned gaits': 200 Hz, move time 0, picked by the clock.
+"""
+
+import json
+import os
+
+from squro_gait import (CHANGE_POINT_MARGIN, GAIT_DIR, LEGS, MIN_FOLD, MIN_LEG_GAP, TABLE_P_GAIN,
+                        table_margins)
+
+RECOVERY_FILE = 'ratbot_recovery.json'
+
+
+def unsafe_reason(design, frames):
+    """Why these frames break a leg limit, or None."""
+    solvers = design.leg_solvers()
+    for index, pose in enumerate(frames):
+        for leg, solver in enumerate(solvers):
+            q1, q2 = pose[leg * 2: leg * 2 + 2]
+            a1, a2, ok = solver.ik_solve(*solver.pivots(q1, q2)['F'])
+            if not ok or abs(a1 - q1) > 0.5 or abs(a2 - q2) > 0.5:
+                return f'frame {index} puts {LEGS[leg]} off its own branch'
+    m = table_margins(design, frames)
+    if m['change'] < CHANGE_POINT_MARGIN:
+        return f'a linkage comes within {m["change"]:.0f} deg of a change point'
+    if m['fold'] < MIN_FOLD:
+        return f'an elbow or knee folds to {m["fold"]:.0f} deg'
+    if m['gap'] < MIN_LEG_GAP:
+        return f'front and hind legs come within {m["gap"]:.1f} mm'
+    return None
+
+
+class RecoveryTable:
+    """The get-up motion: frames of the 8 leg joints (GUI degrees), played once."""
+
+    def __init__(self, design, filename=RECOVERY_FILE, directory=GAIT_DIR):
+        with open(os.path.join(directory, filename)) as f:
+            table = json.load(f)
+        if table.get('p_gain') != TABLE_P_GAIN:
+            raise ValueError(f'{filename} was made for P gain {table.get("p_gain")}, '
+                             f'the firmware writes {TABLE_P_GAIN}')
+        self.frames = [[float(a) for a in frame] for frame in table['frames']]
+        if not self.frames or any(len(frame) != 8 for frame in self.frames):
+            raise ValueError(f'{filename}: every frame needs 8 joint angles')
+        reason = unsafe_reason(design, self.frames)
+        if reason:
+            raise ValueError(f'{filename}: {reason}')
+        self.frame_ms = 1000.0 / table['rate_hz']
+        self.duration_s = len(self.frames) * self.frame_ms / 1000.0
+        self.stood = table.get('full_model_stood', {})   # start -> share of the grid it stood from

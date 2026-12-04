@@ -22,14 +22,22 @@ fails the motion as well. Any failure is diagnosed (servo_health) - the robot
 or a servo not answering, a servo fault, a joint without the torque to get
 there, or a start pose the motion cannot begin from - and the diagnosis is
 shown on screen and logged.
+
+F gets the robot up after a fall (recovery.py): the legs are read as for T,
+torque comes on at that pose, every joint eases straight to the get-up motion's
+first frame (own branch and clear of the change points all the way), the motion
+plays by the clock, and from its last frame, the CAD stance, the robot rises to
+the standing pose as after T. Without an IMU the GUI cannot see whether the
+robot got up: the read-back only shows that every joint got where it was sent.
 """
 
+import math
 import time
 from collections import deque
 
 from leg_detection import near_change_point
 from servo_health import Diagnosis, check, intermittent, no_answer
-from squro_gait import STAND_DEPTH, STAND_REACH_FRONT, STAND_REACH_HIND
+from squro_gait import LEGS, STAND_DEPTH, STAND_REACH_FRONT, STAND_REACH_HIND, TABLE_SEND_MS
 
 FULL_PWM = 885             # Goal PWM, 100 % duty
 CROUCH_DEPTH = 34.0        # ground below the servo axes when crouched
@@ -101,6 +109,30 @@ def plan_motion(design, start, depth, reach=(0.0, 0.0)):
     return waypoints, None
 
 
+def plan_ease(design, start, goal):
+    """Waypoints moving every joint straight from ``start`` to ``goal`` (model
+    terms), at most MAX_STEP_DEG a step, each leg on its own branch and clear
+    of the change points throughout. Returns (waypoints, None) or (None, reason)."""
+    solvers = design.leg_solvers()
+    steps = max(1, math.ceil(max(abs(g - s) for s, g in zip(start, goal)) / MAX_STEP_DEG))
+    waypoints = []
+    for step in range(steps + 1):
+        positions = list(goal) if step == steps else [s + (g - s) * step / steps for s, g in zip(start, goal)]
+        for leg, solver in enumerate(solvers):
+            q1, q2 = positions[leg * 2: leg * 2 + 2]
+            a1, a2, ok = solver.ik_solve(*solver.pivots(q1, q2)['F'])
+            name = LEGS[leg]
+            tolerance = START_TOLERANCE if step == 0 else 0.5
+            if not ok or abs(a1 - q1) > tolerance or abs(a2 - q2) > tolerance:
+                return None, (f'{name} is folded the other way; set it by hand' if step == 0
+                              else f'{name} would leave its own branch')
+            if near_change_point(solver, q1, q2):
+                return None, f'{name} would pass a linkage change point'
+        if step:
+            waypoints.append(positions)
+    return waypoints, None
+
+
 class StandUp:
     """Non-blocking stand-up / lie-down, driven like the other static poses."""
 
@@ -124,17 +156,18 @@ class StandUp:
         self.diagnosis = None          # servo_health.Diagnosis once failed and checked
         self._diagnosing = False
         self._reports = []
+        self._table = None             # recovery.RecoveryTable while getting up (F)
+        self._then = None              # 'recovering' once the ease to its first frame is sent
+        self._t0 = 0.0
+        self._frame = -1
+        self._sent = -math.inf
 
     # --- control ---------------------------------------------------------
     def toggle(self):
         """T: stand up from rest, or lie down from standing."""
         if self.stage in ('released', 'crouched', 'failed'):
-            self.error = None
-            self.diagnosis = None
-            self._diagnosing = False
-            self.robot.request_telemetry()
-            self.stage = 'measuring'
-            self._deadline = self.clock() + REPLY_TIMEOUT
+            self._table = None
+            self._measure()
             return True
         if self.stage == 'standing':
             waypoints, error = plan_motion(self.design, self._commanded, CROUCH_DEPTH)
@@ -145,6 +178,16 @@ class StandUp:
             self._request_cap(FULL_PWM, then='lowering')
             return True
         return False
+
+    def get_up(self, table):
+        """F: play ``table`` (recovery.RecoveryTable) from wherever the robot
+        lies, then stand. The legs are read first, as for T: after a fall they
+        are wherever the fall left them."""
+        if self.stage not in ('released', 'crouched', 'failed', 'standing'):
+            return False
+        self._table = table
+        self._measure()
+        return True
 
     def hold(self, positions):
         """Adopt a pose the robot is already holding under torque (after calibration).
@@ -203,6 +246,8 @@ class StandUp:
         if self._diagnosing and now > self._deadline:
             self._diagnosing = False
             self._diagnosed(no_answer())
+        if self.stage == 'recovering':
+            return self._play(now)
         if self.stage not in ('rising', 'lowering') or now < self._until:
             return None
         if self._steps:
@@ -214,6 +259,12 @@ class StandUp:
             self._commanded = positions
             self._until = now + STEP_MS / 1000.0
             return None
+        if self._then == 'recovering':
+            # At the get-up motion's first frame: play it from here.
+            self._then = None
+            self.stage = 'recovering'
+            self._t0, self._frame, self._sent = now, -1, -math.inf
+            return self._play(now)
         # Every waypoint sent: read the servos back before calling it done.
         # Full output was confirmed before torque came on.
         self._after_check = 'standing' if self.stage == 'rising' else 'crouched'
@@ -228,6 +279,38 @@ class StandUp:
         return reports
 
     # --- helpers ---------------------------------------------------------
+    def _measure(self):
+        self.error = None
+        self.diagnosis = None
+        self._diagnosing = False
+        self.robot.request_telemetry()
+        self.stage = 'measuring'
+        self._deadline = self.clock() + REPLY_TIMEOUT
+
+    def _play(self, now):
+        """Send the get-up frame the clock has reached (move time 0, as the
+        learned gaits); after the last one, rise to the standing pose."""
+        frames = self._table.frames
+        index = int((now - self._t0) * 1000.0 / self._table.frame_ms)
+        if index >= len(frames):
+            self._table = None
+            waypoints, error = plan_motion(self.design, frames[-1], STAND_DEPTH,
+                                           (STAND_REACH_FRONT, STAND_REACH_HIND))
+            if error:
+                return self._fail(error, Diagnosis('pose', error, 'Press F to try again.'))
+            self._steps = deque(waypoints)
+            self.stage = 'rising'
+            self._until = now
+            return None
+        if index == self._frame or now - self._sent < TABLE_SEND_MS / 1000.0:
+            return None
+        if not self.robot.move_all(frames[index], 0, False):
+            return self._fail('could not send a frame', Diagnosis(
+                'communication', 'the controller did not take a command',
+                'Check that the controller dongle is plugged in, then press F.'))
+        self._frame, self._sent, self._commanded = index, now, frames[index]
+        return None
+
     def _begin_rise(self, telemetry):
         problem = check(telemetry)
         if problem:
@@ -235,11 +318,16 @@ class StandUp:
         servos = telemetry['servos']
         present = [servos[11 + i]['deg'] for i in range(8)]
         start = model_angles(self.design, present)
-        waypoints, error = plan_motion(self.design, start, STAND_DEPTH,
-                                       (STAND_REACH_FRONT, STAND_REACH_HIND))
+        if self._table is not None:
+            waypoints, error = plan_ease(self.design, start, self._table.frames[0])
+            again = 'Turn that leg by hand back to its usual pose, then press F.'
+            self._then = 'recovering'
+        else:
+            waypoints, error = plan_motion(self.design, start, STAND_DEPTH,
+                                           (STAND_REACH_FRONT, STAND_REACH_HIND))
+            again = 'Fold that leg by hand into its usual resting pose, then press T.'
         if error:
-            return self._fail(error, Diagnosis(
-                'pose', error, 'Fold that leg by hand into its usual resting pose, then press T.'))
+            return self._fail(error, Diagnosis('pose', error, again))
         # Commands follow each servo's own turn, so nothing spins a revolution.
         self.robot.set_turn_offsets(present, start)
         self._start = start
@@ -257,6 +345,7 @@ class StandUp:
         self.stage = 'failed'
         self.error = reason
         self._steps.clear()
+        self._table = self._then = None
         self._reports.append(f'Stand-up stopped: {reason}.')
         if diagnosis is None:
             self._diagnosing = True
@@ -276,13 +365,14 @@ class StandUp:
 
     def label(self):
         return {
-            'released': 'T: Stand up  |  Legs released  |  Esc: Exit',
+            'released': 'T: Stand up  |  F: Get up after a fall  |  Legs released  |  Esc: Exit',
             'measuring': 'Reading joint angles...',
             'capping': 'Setting servo output...',
-            'rising': 'Standing up...  |  Esc: Exit and release torque',
-            'standing': 'T: Lie down  |  STANDING  |  Esc: Exit and release torque',
+            'rising': ('Getting up...' if self._then else 'Standing up...') + '  |  Esc: Exit and release torque',
+            'recovering': 'Getting up...  |  Esc: Exit and release torque',
+            'standing': 'T: Lie down  |  F: Get up after a fall  |  STANDING  |  Esc: Exit and release torque',
             'lowering': 'Lying down...  |  Esc: Exit and release torque',
-            'crouched': 'T: Stand up  |  CROUCHED - holding  |  Esc: Exit and release torque',
+            'crouched': 'T: Stand up  |  F: Get up  |  CROUCHED - holding  |  Esc: Exit and release torque',
             'checking': 'Checking that every joint got there...',
             'failed': ('Stopped - checking the servos...' if self._diagnosing else
                        f'T: Retry  |  {self.diagnosis.title if self.diagnosis else self.error}'

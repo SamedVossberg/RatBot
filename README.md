@@ -52,7 +52,7 @@ cd ratbot
 python operate.py
 ```
 
-[Software Setup](docs/instructions/software_setup.md) covers pairing and troubleshooting. The [python-tools README](python-tools/README.md) describes the sitting (**P**) and rearing (**U**) poses, fault recovery (**X**) and the tests that run without hardware.
+[Software Setup](docs/instructions/software_setup.md) covers pairing and troubleshooting. The [python-tools README](python-tools/README.md) describes the sitting (**P**) and rearing (**U**) poses, getting up after a fall (**F**), fault recovery (**X**) and the tests that run without hardware.
 
 <p align="center">
   <img src="python-tools/docs/gui/gui_model_walk.png" alt="RatBot control GUI" width="80%">

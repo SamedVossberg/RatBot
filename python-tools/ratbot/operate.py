@@ -27,6 +27,7 @@ from leg_designs import LEG_DESIGNS, design_for
 from leg_detection import LegDetector, head_limits, save_last_design
 from head_control import HeadControl
 from squro_gait import SquroTrot
+from recovery import RecoveryTable
 from stand_up import StandUp, FULL_PWM, model_angles
 import robot_view
 from startup_flow import StartupFlow
@@ -114,6 +115,7 @@ head = HeadControl(q8)
 def load_design(design, remember=True):
     """Make ``design`` the fitted one: solver, gaits, poses, pictures. No motion."""
     global fitted_design, leg, sitting_pose, rearing_pose, gait_manager, gait_names, pos_x, pos_y, stand_up, trot
+    global recovery
     leg = design.solver()
     gait_names = list(design.gaits.keys())
     manager = GaitManager(leg, design.gaits)
@@ -127,6 +129,7 @@ def load_design(design, remember=True):
     pos_x, pos_y = design.gaits[gait_names[0]][1], design.gaits[gait_names[0]][2]
     stand_up = None if design.supports_gaits else StandUp(design, q8)
     trot = None
+    recovery = None
     if design.per_leg:
         try:
             trot = SquroTrot(design)
@@ -134,6 +137,10 @@ def load_design(design, remember=True):
                 log.warning(f"Learned gait left out: {reason}")
         except ValueError as error:
             log.error(f"Trot disabled: {error}")
+        try:
+            recovery = RecoveryTable(design)
+        except (OSError, ValueError, KeyError) as error:
+            log.warning(f"Getting up after a fall (F) disabled: {error}")
     control_panel.set_design(design.key)
     calibration.fitted_key = design.key
     if remember:
@@ -294,6 +301,7 @@ while True:
     sit_pressed = input_handler.keyboard_action_pressed_once('sit', events)
     rear_pressed = input_handler.keyboard_action_pressed_once('rear', events)
     stand_pressed = input_handler.keyboard_action_pressed_once('stand', events)
+    get_up_pressed = input_handler.keyboard_action_pressed_once('get_up', events)
     if stand_up is not None and (sit_pressed or rear_pressed):
         log.info(f"Sitting and rearing are not enabled for {fitted_design.title} legs yet.")
     if calibration.active or stand_up is not None:
@@ -363,6 +371,16 @@ while True:
                 log.info("Release the walking keys before lying down.")
             elif stand_up.toggle():
                 log.info("Standing up..." if stand_up.stage == 'measuring' else "Lying down...")
+        elif get_up_pressed:
+            if recovery is None:
+                log.info("Getting up is not available: its table did not load (see the log).")
+            elif stand_up.stage not in ('released', 'crouched', 'failed', 'standing'):
+                log.info("Wait for the current motion to finish.")
+            else:
+                if trot is not None and trot.walking:
+                    trot.stop()                 # the legs are read and armed where they are
+                stand_up.get_up(recovery)
+                log.info(f"Getting up ({recovery.duration_s:.1f} s): keep hands clear of the legs.")
         elif moving_input:
             if trot is None or stand_up.stage != 'standing':
                 if not movement:

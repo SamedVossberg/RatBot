@@ -116,6 +116,51 @@ venv/bin/python ratbot/gait_sim.py                     # every gait, every direc
 venv/bin/python ratbot/gait_sim.py --kp 2 --friction 0.4
 ```
 
+### Getting up after a fall (biomimetic legs)
+
+Press **F** when the robot lies on its back or on either side. It works after
+**T** (standing or lying down), with the torque released, after a failed stand
+up, and while walking (the trot stops first). The robot has no IMU and cannot
+tell how it lies, so one motion is played from wherever it is:
+
+1. The GUI reads the legs, sets full output and arms them where they are, as
+   **T** does, then eases them to the first pose (every crank towards the low
+   end of its travel) and holds it for 1.5 s. On its side, the robot rolls onto
+   its back; on its back, it stays there.
+2. A table (`ratbot/gaits/ratbot_recovery.json`, 200 Hz, move time 0, like the
+   learned gaits) rolls it over a side onto its feet, ending in the CAD stance.
+3. It rises to the standing pose as after **T**. About 8 s in all.
+
+**Esc** stops it and releases torque. The GUI cannot see whether the robot got
+up: if it still lies there, press **F** again. Keep hands clear: the legs swing
+through their whole travel.
+
+On the full MuJoCo model it stood up every time: from its back and both sides,
+rolled ±0.3 rad and pitched ±0.2 rad off them, at servo stiffness ×0.9 to ×2,
+foot friction 0.5 and 1.0, 2 and 15 ms of command latency, with and without
+noslip (360 runs). It also stood in 384 runs with small random changes at
+stiffness ×1 and ×1.5, in 108 runs of the GUI's own sequence on
+`ratbot/gait_sim.py`, and from every angle it can lie at. `test_recovery.py`
+replays nine of them. Simulation only, so far:
+
+- Rolling off the back is marginal on these legs, because no joint swings
+  sideways. An earlier motion stood in only 66 to 75 % of the small changes at
+  the measured stiffness (×1), so expect the real robot to fail sometimes.
+- Pressing **F** on a robot that is on its feet can tip it over (at ×1.5,
+  within 22° of upright). Press **T** to stand up from its feet.
+- The estimated current of the hind servos' 5 V rail stays under 1 A for 99 %
+  of the motion at ×1 and goes over 1.2 A for 8 ms at most; with stiffer
+  servos (×1.5) it goes over 1.2 A for up to 65 ms. If the hind servos drop
+  torque (Input Voltage Error), press **X**.
+- Tested on floors with friction 0.5 to 1.0, not on carpet or slopes.
+
+Every frame keeps the trots' leg limits (each leg on its own branch, 25° from a
+change point, knees and elbows folded no tighter than 40°, front and hind legs
+18 mm apart). A table that breaks one does not load, and **F** is then
+disabled with a warning in the log. The motion was found by a search on the
+full model (`robot/rl/tools/recovery_table.py`). The learned stand-up policy
+in `robot/rl` is not used: it needs an IMU, and its motion crosses the legs.
+
 ### 3D model view (biomimetic legs)
 
 With biomimetic legs fitted, the picture is the robot's MuJoCo model, the one

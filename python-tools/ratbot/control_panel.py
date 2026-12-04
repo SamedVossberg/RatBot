@@ -152,7 +152,8 @@ class ControlPanel:
             # test trot, the head, and nothing single-model.
             rows = [(keys(('forward',)), 'Walk (selected gait)'), (keys(('backward',)), 'Walk backward'),
                     (keys(('left', 'right')), 'Turn on the spot'), head_row]
-            actions = [('stand', 'Stand up / lie down'), ('switch_gait', 'Trots / learned gaits'),
+            actions = [('stand', 'Stand up / lie down'), ('get_up', 'Get up after a fall'),
+                       ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
                        ('swap_head', 'Swap head left/right'), ('change_legs', 'Change legs'),
                        ('battery', 'Battery level'), ('exit', 'Exit / release torque')]
@@ -171,7 +172,7 @@ class ControlPanel:
                 ('exit', 'Exit / release torque'),
             ]
         for action, description in actions:
-            keyboard_only = ('sit', 'rear', 'exit', 'stand', 'centre_head', 'swap_head')
+            keyboard_only = ('sit', 'rear', 'exit', 'stand', 'get_up', 'centre_head', 'swap_head')
             if (joystick and action not in keyboard_only) and walks:
                 button = (mapping or {}).get('actions', {}).get(action)
                 if button is None:

@@ -37,6 +37,7 @@ KEYBOARD_MAPPING = {
         'show_range': pygame.K_c,
         'change_legs': pygame.K_l,
         'stand': pygame.K_t,
+        'get_up': pygame.K_f,
         'centre_head': pygame.K_DOWN,
         'swap_head': pygame.K_y,
         'recover': pygame.K_x,
