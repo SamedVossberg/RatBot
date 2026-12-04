@@ -1,0 +1,291 @@
+"""The live MuJoCo model view: joint mapping, ground contact, and its place in the GUI."""
+import os
+os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
+import math
+import random
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / 'ratbot'))
+sys.path.insert(0, str(ROOT))
+import pygame
+import espnow
+import robot_view as rv
+import squro_gait as sg
+from control_panel import ControlPanel
+from leg_designs import BIOMIMETIC
+from stand_up import StandUp
+
+needs_mujoco = unittest.skipUnless(rv.available(), 'mujoco or the model files are not installed')
+
+
+class ProfileTests(unittest.TestCase):
+    def test_moves_follow_the_servo_profile(self):
+        self.assertEqual(rv.profile_fraction(0.0), 0.0)
+        self.assertEqual(rv.profile_fraction(1.0), 1.0)
+        self.assertAlmostEqual(rv.profile_fraction(0.5), 0.5)
+        samples = [rv.profile_fraction(i / 100) for i in range(101)]
+        self.assertEqual(samples, sorted(samples))
+        # Slow at both ends, a third of the move time each.
+        self.assertLess(samples[10], 0.1 / 2)
+        self.assertGreater(samples[90], 1 - 0.1 / 2)
+
+    def test_a_new_command_starts_where_the_last_one_has_got_to(self):
+        motion = rv.Motion([0.0])
+        motion.go([10.0], 100, now=0.0)
+        self.assertAlmostEqual(motion.at(0.05)[0], 5.0)
+        motion.go([0.0], 0, now=0.05)
+        self.assertEqual(motion.at(0.05), [0.0])
+        motion.go([20.0], 200, now=1.0)
+        self.assertEqual(motion.at(0.9), [0.0])
+        self.assertEqual(motion.at(5.0), [20.0])
+
+
+class ListenerTests(unittest.TestCase):
+    def test_every_leg_command_sent_reaches_the_listeners_in_model_terms(self):
+        with patch('serial.Serial') as port:
+            port.return_value.write.side_effect = len
+            link = espnow.q8_espnow('mock')
+        heard = []
+        link.add_listener(lambda angles, ms: heard.append((angles, ms)))
+        link.turn_offsets = [1, 0, 0, 0, 0, 0, 0, -1]
+        pose = [float(i) for i in range(8)]
+        self.assertTrue(link.move_all(pose, 40, False))
+        self.assertEqual(heard, [(pose, 40)])                 # before the whole-turn offsets
+        sent = link.serialHandler.write.call_args[0][0].decode()
+        self.assertEqual(list(map(float, sent.split(',')[:2])), [360.0, 1.0])
+        link.serialHandler.write.side_effect = OSError
+        self.assertFalse(link.move_all(pose, 40, False))
+        self.assertEqual(len(heard), 1)                       # nothing went out, nothing heard
+
+
+@needs_mujoco
+class RigTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import mujoco
+        cls.mujoco = mujoco
+        cls.model = rv.load_model((320, 240))
+        cls.rig = rv.Rig(cls.model, BIOMIMETIC)
+        cls.data = mujoco.MjData(cls.model)
+
+    def place(self, angles, head=0.0):
+        self.data.qpos[:] = self.rig.qpos(angles, head)
+        self.mujoco.mj_kinematics(self.model, self.data)
+
+    def feet(self):
+        """Lowest point of each foot's contact geometry, FL FR BL BR, in m."""
+        mj = self.mujoco
+        bodies = ['SQ3_UlnaFoot_N_2', 'SQ3_UlnaFoot_P_2', 'SQ4_UlnaFootHind_N_3', 'SQ4_UlnaFootHind_P_3']
+        lowest = {}
+        for g in range(self.model.ngeom):
+            if self.model.geom_priority[g] != 1:              # the feet's contact geoms
+                continue
+            body = mj.mj_id2name(self.model, mj.mjtObj.mjOBJ_BODY, self.model.geom_bodyid[g])
+            rotation, size = self.data.geom_xmat[g].reshape(3, 3), self.model.geom_size[g]
+            kind = self.model.geom_type[g]
+            if kind == mj.mjtGeom.mjGEOM_SPHERE:
+                reach = size[0]
+            elif kind == mj.mjtGeom.mjGEOM_CAPSULE:
+                reach = abs(rotation[2, 2]) * size[1] + size[0]
+            elif kind == mj.mjtGeom.mjGEOM_CYLINDER:
+                reach = abs(rotation[2, 2]) * size[1] + math.hypot(rotation[2, 0], rotation[2, 1]) * size[0]
+            else:
+                reach = abs(rotation[2, :]) @ size[:3]
+            lowest[body] = min(lowest.get(body, math.inf), self.data.geom_xpos[g][2] - reach)
+        return [lowest[b] for b in bodies]
+
+    def test_cad_pose_is_the_mounting_pose(self):
+        for leg, rig in zip(range(4), self.rig.legs):
+            mount = BIOMIMETIC.leg_solvers()[leg].mount_pose
+            self.assertAlmostEqual(rig['cad'][0], mount[0], delta=0.05)
+            self.assertAlmostEqual(rig['cad'][1], mount[1], delta=0.05)
+        # Left legs turn about +y, right legs about -y.
+        self.assertEqual([r['sign'] for r in self.rig.legs], [1.0, -1.0, 1.0, -1.0])
+
+    def test_the_loop_pins_close_anywhere_in_the_range(self):
+        rng = random.Random(3)
+        mount = BIOMIMETIC.mount_positions()
+        for _ in range(50):
+            self.place([m + rng.uniform(-30, 30) for m in mount])
+            self.assertLess(self.rig.loop_residual(self.data), 1e-7)
+
+    def test_elbows_and_knees_sit_where_the_solver_puts_them(self):
+        mj = self.mujoco
+        trot = sg.SquroTrot(BIOMIMETIC, profiles=[sg.FAST])
+        frame = trot.trajectories['TROT_FAST']['f'][5]
+        self.place(frame)
+        base = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, 'base')
+        rotation = self.data.xmat[base].reshape(3, 3)
+        for leg, (prefix, solver) in enumerate(zip(rv.LEGS, BIOMIMETIC.leg_solvers())):
+            def local(name):
+                j = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_JOINT, name)
+                return rotation.T @ (self.data.xanchor[j] - self.data.xpos[base]) * 1000
+            shoulder, knee = local(f'{prefix}_SERVO_shoulder_B'), local(f'{prefix}_BRG_F_ulna')
+            expected = solver.pivots(*frame[leg * 2: leg * 2 + 2])['E']
+            self.assertAlmostEqual(knee[0] - shoulder[0], expected[0], delta=0.1)
+            self.assertAlmostEqual(-(knee[2] - shoulder[2]), expected[1], delta=0.1)
+
+    def test_standing_feet_rest_on_the_floor(self):
+        self.place(sg.standing_positions(BIOMIMETIC))
+        for z in self.feet():
+            self.assertAlmostEqual(z, 0.0, delta=2e-4)
+        self.assertAlmostEqual(self.data.qpos[self.rig.base + 2], sg.STAND_DEPTH / 1000, delta=1e-6)
+
+    def test_a_trot_frame_stands_on_one_diagonal_and_lifts_the_other(self):
+        trot = sg.SquroTrot(BIOMIMETIC, profiles=[sg.FAST])
+        frames = trot.trajectories['TROT_FAST']['f']
+        swing_peak = (sg.FAST.swing - 1) // 2               # FL and BR highest here
+        self.place(frames[swing_peak])
+        fl, fr, bl, br = self.feet()
+        self.assertAlmostEqual(fr, 0.0, delta=2e-4)
+        self.assertAlmostEqual(bl, 0.0, delta=2e-4)
+        self.assertAlmostEqual(fl * 1000, sg.FAST.lift, delta=1.0)
+        self.assertAlmostEqual(br * 1000, sg.FAST.lift, delta=1.0)
+
+    def test_the_body_tilts_to_rest_on_its_lowest_feet(self):
+        # Front legs straighter than the hind ones: the nose comes up.
+        positions = []
+        for leg, solver in enumerate(BIOMIMETIC.leg_solvers()):
+            depth = 72.0 if leg < 2 else 58.0
+            q1, q2, ok = solver.ik_solve(solver.spec.stance[0], depth - solver.contact_radius)
+            self.assertTrue(ok)
+            positions += [float(q1), float(q2)]
+        self.place(positions)
+        quat = self.data.qpos[self.rig.base + 3: self.rig.base + 7]
+        self.assertLess(quat[2], 0.0)                         # turned nose up about +y
+        self.assertLess(min(self.feet()), 2e-4)
+        for z in self.feet():
+            self.assertGreater(z, -2e-4)
+
+    def test_a_positive_head_angle_turns_the_nose_left(self):
+        mj = self.mujoco
+        head = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, 'XL330_M077_T_11')
+        self.place(sg.standing_positions(BIOMIMETIC), 0.0)
+        centre = self.data.xmat[head].reshape(3, 3).copy()
+        self.place(sg.standing_positions(BIOMIMETIC), 30.0)
+        turned = self.data.xmat[head].reshape(3, 3)
+        change = turned @ centre.T                            # in the world (= body) frame
+        yaw = math.degrees(math.atan2(change[1, 0], change[0, 0]))
+        self.assertAlmostEqual(yaw, 30.0, delta=0.5)
+
+
+@needs_mujoco
+class ViewTests(unittest.TestCase):
+    def wait_for_frame(self, view):
+        frame = view.next_frame(timeout=10.0)
+        self.assertIsNone(view.error)
+        self.assertIsNotNone(frame)
+        return frame
+
+    def test_renders_frames_of_the_commanded_pose(self):
+        pygame.init()
+        view = rv.RobotView(BIOMIMETIC, size=(320, 240))
+        try:
+            first = self.wait_for_frame(view)
+            self.assertEqual(first.get_size(), (320, 240))
+            rest = pygame.image.tobytes(first, 'RGB')
+            view.legs(sg.standing_positions(BIOMIMETIC), 0)
+            standing = self.wait_for_frame(view)
+            self.assertNotEqual(pygame.image.tobytes(standing, 'RGB'), rest)
+            angles, _ = view.pose()
+            self.assertEqual(angles, sg.standing_positions(BIOMIMETIC))
+        finally:
+            view.close()
+            pygame.quit()
+        self.assertFalse(view._thread.is_alive())
+
+    def test_the_panel_shows_the_model_in_stand_mode_and_follows_commands(self):
+        pygame.init()
+        window = pygame.Surface((1280, 800))
+        panel = ControlPanel(ROOT / 'docs' / 'poses')
+        panel.set_design('BIOMIMETIC')
+        pose = StandUp(BIOMIMETIC, robot=None)
+        try:
+            panel.robot_command(sg.standing_positions(BIOMIMETIC), 400)
+            self.assertIsNotNone(panel.robot_view)
+            self.wait_for_frame(panel.robot_view)
+            panel.draw(window, 'TROT', pose)
+            self.assertEqual(panel.active_preview, 'MODEL')
+            self.assertEqual(panel.robot_view._legs.target, sg.standing_positions(BIOMIMETIC))
+            # Q8 legs have no model: back to the gait pictures, view stopped.
+            view = panel.robot_view
+            panel.set_design('Q8')
+            self.assertIsNone(panel.robot_view)
+            self.assertFalse(view._thread.is_alive())
+        finally:
+            panel.close()
+            pygame.quit()
+
+
+@needs_mujoco
+class GuiTests(unittest.TestCase):
+    def test_the_view_hears_the_stand_up_and_walking_backward(self):
+        import tempfile
+        from test_head_and_trot import STOOD, GuiTests as Harness
+        from test_leg_detection import SQURO_WALLS
+        from test_startup_gui import FakeLink, key
+        from test_stand_up import RESTING
+        heard = []
+        original = rv.RobotView.legs
+
+        def spy(view, angles, move_ms=0):
+            heard.append((list(angles), move_ms))
+            return original(view, angles, move_ms)
+
+        link = FakeLink(RESTING, SQURO_WALLS)
+        held = lambda name, n: name == 'move' and STOOD + 50 <= n <= STOOD + 150
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'Q8BOT_HOME': home}), \
+                patch.object(rv.RobotView, 'legs', spy):
+            Harness.run_gui(None, link, STOOD + 200, held, script={12: key(pygame.K_t)}, direction='b')
+        sent = [(c[1], c[2]) for c in link.calls if c[0] == 'move']
+        self.assertGreater(len(sent), 30)
+        # First the released legs as measured before torque comes on, shown at
+        # once; then every leg command, as sent.
+        from stand_up import model_angles
+        measured, at_once = heard[0]
+        self.assertEqual(at_once, 0)
+        for a, b in zip(measured, model_angles(BIOMIMETIC, RESTING)):
+            self.assertAlmostEqual(a, b, delta=0.1)
+        self.assertEqual(heard[1:], sent)
+        backward = sg.build_trot(BIOMIMETIC, sg.REVERSE)['b']
+        self.assertTrue(any(angles in backward for angles, _ in heard))
+
+
+class FallbackTests(unittest.TestCase):
+    def test_without_mujoco_the_schematic_stays(self):
+        pygame.init()
+        window = pygame.Surface((1280, 800))
+        panel = ControlPanel(ROOT / 'docs' / 'poses')
+        panel.set_design('BIOMIMETIC')
+        with patch.object(rv, 'available', return_value=False):
+            panel.robot_command(sg.standing_positions(BIOMIMETIC), 0)
+            panel.draw(window, 'TROT', StandUp(BIOMIMETIC, robot=None))
+        self.assertIsNone(panel.robot_view)
+        self.assertEqual(panel.active_preview, 'STANDING')
+        pygame.quit()
+
+    def test_a_view_that_fails_falls_back_to_the_schematic(self):
+        pygame.init()
+        window = pygame.Surface((1280, 800))
+        panel = ControlPanel(ROOT / 'docs' / 'poses')
+        panel.set_design('BIOMIMETIC')
+
+        class Broken:
+            design, error = BIOMIMETIC, 'RuntimeError: no GL'
+
+            def close(self):
+                pass
+
+        panel.robot_view = Broken()
+        panel.draw(window, 'TROT', StandUp(BIOMIMETIC, robot=None))
+        self.assertEqual(panel.active_preview, 'STANDING')
+        pygame.quit()
+
+
+if __name__ == '__main__':
+    unittest.main()

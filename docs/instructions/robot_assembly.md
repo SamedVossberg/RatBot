@@ -8,7 +8,7 @@
 
 [Back to Project Page](https://github.com/SamedVossberg/RatBot)
 
-> **RatBot:** these are the Q8bot assembly steps. The PCB, batteries, servos and the servo configuration firmware (`firmware/ratbot_motor_config`) are shared with RatBot, but its limbs, head and tail are different parts that these steps do not cover. The configuration firmware ends by moving the servos to the Q8bot leg mounting positions. See [RatBot Parts](ratbot_parts.md) for the RatBot parts.
+> **RatBot:** these are the Q8bot assembly steps. The PCB, batteries and servos are shared with RatBot, but RatBot's body sits the other way up (batteries facing down) and its limbs, head and tail are different parts. For the servo setup and the leg assembly, use the guided [RatBot assembly](../../firmware/ratbot_motor_config/ASSEMBLE_SQURO.md) instead of steps 10 onward. The default configuration firmware below ends by moving the servos to the Q8bot leg mounting positions. See [RatBot Parts](ratbot_parts.md) for the RatBot parts.
 
 ## Before You Begin:
 

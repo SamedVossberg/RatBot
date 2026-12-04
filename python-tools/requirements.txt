@@ -8,6 +8,10 @@ scipy>=1.11.4
 pygame>=2.5.2
 pyserial>=3.5
 
+# 3D model view of the biomimetic robot (optional: without it the GUI shows
+# the schematic picture). Tested with 3.14.
+mujoco>=3.3.0
+
 # Build tools (optional - only needed for creating executable)
 # pyinstaller>=6.0.0
 

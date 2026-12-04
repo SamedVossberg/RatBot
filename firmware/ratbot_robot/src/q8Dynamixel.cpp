@@ -76,7 +76,8 @@ uint16_t q8Dynamixel::checkBattery(){
 }
 
 void q8Dynamixel::enableTorque(){
-  _dxl.torqueOn(BROADCAST_ID);
+  // ID 19 is armed separately by moveHead after its goal and cap are set.
+  for (uint8_t id : _DXL) _dxl.torqueOn(id);
 }
 
 void q8Dynamixel::disableTorque(){
@@ -95,6 +96,7 @@ void q8Dynamixel::resetTorqueState(){
   // Reset the internal torque flag to match disabled state
   // Used after connection loss when torque was already disabled
   _torqueFlag = false;
+  _prevTorqueFlag = false;
 }
 
 void q8Dynamixel::setOpMode(){
@@ -279,14 +281,19 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
   char* token = strtok(const_cast<char*>(myData), ",");
   int index = 0;
   int check = 0;
-  
+  float fields[8] = {0};
+
   while (token != nullptr && index < 8) {  // First 8 contain joint positions
-    _posArray[index++] = _deg2Dxl(std::atof(token));
+    fields[index++] = std::atof(token);
     token = strtok(nullptr, ",");
   }
+  if (index != 8 || token == nullptr) return 0;
   if (token != nullptr) {                  // 9th value is for special token
     _specialCmd = std::atoi(token);
     token = strtok(nullptr, ",");
+    // A leg probe owns the bus: serve battery (fuel gauge, not the servo bus)
+    // and abort only. Anything else would race the probe on the bus.
+    if (_motionLocked && _specialCmd != 1 && _specialCmd != 8) return 0;
     if (_specialCmd == 1){           // Battery
       return 1;
     } else if (_specialCmd == 2){    // Record
@@ -299,28 +306,51 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
     } else if (_specialCmd == 5){    // Clear latched faults and re-enable torque
       recover();
       return 0;
-    }
-  }
-  if (token != nullptr) {                   // 10th value is vel/acc profiles
-    _profile = std::atoi(token);
-    token = strtok(nullptr, ",");
-    if ((_profileValid && _profile != _prevProfile) ||
-        (!_profileValid && millis() - _lastProfileAttempt >= 250)){
-      Serial.print("[ROBOT] Profile changed: "); Serial.println(_profile);
-      setProfile(_profile);
-    }
-  }
-  if (token != nullptr) {                    // 1th value is torque enable/disable
-    _torqueFlag = (std::atoi(token) == 1);
-    if (_torqueFlag != _prevTorqueFlag){
-      Serial.println(_torqueFlag ? "[ROBOT] Torque on" : "[ROBOT] Torque off");
-      toggleTorque(_torqueFlag);
-      _prevTorqueFlag = _torqueFlag;
+    } else if (_specialCmd == 6){    // Telemetry: read-only snapshot of all servos
+      return 6;
+    } else if (_specialCmd == 7){    // Leg probe: fields are signed sweep bounds (deg)
+      memcpy(_probeExcursion, fields, sizeof(fields));
+      _probePwm = token != nullptr ? std::atoi(token) : 0;
+      return 7;
+    } else if (_specialCmd == 8){    // Abort a running leg probe
+      return 8;
+    } else if (_specialCmd == 9){    // Output cap (Goal PWM) for normal motion
+      _capPwm = static_cast<int32_t>(fields[0]);
+      return 9;
+    } else if (_specialCmd == 10){   // Head yaw: angle (deg), move time (ms)
+      _headDeg = fields[0];
+      _headMs = token != nullptr ? static_cast<uint32_t>(std::atoi(token)) : 0;
+      return 10;
+    } else if (_specialCmd == 11){   // Head probe: signed sweep bound (deg), Goal PWM
+      memset(_probeExcursion, 0, sizeof(_probeExcursion));
+      _probeExcursion[0] = fields[0];
+      _probePwm = token != nullptr ? std::atoi(token) : 0;
+      return 11;
+    } else if (_specialCmd != 0){
+      // Unknown command: its fields are not joint angles, so never move.
       return 0;
     }
   }
+  const char* duration = token;
+  const char* torque = strtok(nullptr, ",");
+  if (!duration || !torque || (strcmp(torque, "0") != 0 && strcmp(torque, "1") != 0)
+      || strtok(nullptr, ",") != nullptr) return 0;
+  for (int i = 0; i < index; i++) _posArray[i] = _deg2Dxl(fields[i]);
+  _profile = std::atoi(duration);
+  if ((_profileValid && _profile != _prevProfile) ||
+      (!_profileValid && millis() - _lastProfileAttempt >= 250)){
+    Serial.print("[ROBOT] Profile changed: "); Serial.println(_profile);
+    setProfile(_profile);
+  }
+  _torqueFlag = *torque == '1';
+  if (_torqueFlag != _prevTorqueFlag){
+    Serial.println(_torqueFlag ? "[ROBOT] Torque on" : "[ROBOT] Torque off");
+    toggleTorque(_torqueFlag);
+    _prevTorqueFlag = _torqueFlag;
+    if (_torqueFlag) return 0;
+  }
   bulkWrite(_posArray);
-  return check - 0;
+  return check;
 }
 
 int32_t q8Dynamixel::_deg2Dxl(float deg){
