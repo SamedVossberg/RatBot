@@ -324,13 +324,9 @@ class RobotView:
 
     @staticmethod
     def rest_pose(design):
-        """Before anything is sent: crouched, feet under the hips."""
-        from stand_up import CROUCH_DEPTH
-        positions = []
-        for solver in design.leg_solvers():
-            q1, q2, ok = solver.ik_solve(solver.spec.stance[0], CROUCH_DEPTH - solver.contact_radius)
-            positions += [float(q1), float(q2)] if ok else list(solver.mount_pose)
-        return positions
+        """Before anything is sent: lying on the belly, feet tucked under it."""
+        from stand_up import lying_positions
+        return lying_positions(design)
 
     # --- commands, from the GUI thread -----------------------------------
     def legs(self, angles, move_ms=0):

@@ -58,18 +58,15 @@ convention.
 
 ## Why Goal Position is parked
 
-The robot firmware writes goal positions for IDs 11–18 only, but enables torque
-with a broadcast to ID 254. The head therefore receives torque without ever
-receiving a goal, and would hold whatever its goal register contained. The last
-step of `CONFIGHEAD` writes Goal Position = Present Position while torque is
-still off, so the first torque-on holds the head still instead of moving it.
-That parked goal is a RAM value, not a permanent centring calibration. After
-power cycling or moving the head by hand, read and park its goal again before
-enabling head torque; this helper does not guarantee a hold across those changes.
+The last step of `CONFIGHEAD` writes Goal Position = Present Position with
+torque off. The goal is a RAM value. In the current robot firmware, arming the
+legs addresses IDs 11–18. The first head-yaw command reads ID 19 again and
+parks its goal before enabling torque, including after a power cycle.
 
-If you configure the head with the main setup program instead, it sets the
-head's goal to 4096 (centre) and the head **will** move there on the next
-torque-on. Support the head in that case.
+Older robot firmware broadcasts torque-on to every servo. With that firmware,
+support the head and park its goal again after moving it by hand or cycling
+power. The main setup program sets the head goal to 4096 (centre), so a
+broadcast torque-on can drive the head to centre.
 
 The [ROBOTIS manual](https://emanual.robotis.com/docs/en/dxl/x/xl330-m077/)
 lists factory ID 1 / 57600 baud and requires torque off for EEPROM writes.

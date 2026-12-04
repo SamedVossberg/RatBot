@@ -24,51 +24,93 @@ def pose_at(depth):
 
 
 RESTING = pose_at(29.0)   # feet and front elbows on the floor, unpowered
-STAND = (su.STAND_REACH_FRONT, su.STAND_REACH_HIND)
+STANDING = sg.standing_positions(BIOMIMETIC)
+BELLY = 26.1              # belly plate below the servo axes (mm)
+
+
+def moves(phases):
+    """Every waypoint of a plan, in order."""
+    return [w for kind, _, value, _ in phases if kind != 'hold' for w in value]
+
+
+def gap(positions):
+    solvers = BIOMIMETIC.leg_solvers()
+    pivots = [s.pivots(*positions[i * 2: i * 2 + 2]) for i, s in enumerate(solvers)]
+    return min(sg.leg_gap(pivots[f], pivots[h], solvers[f].contact_radius) for f, h in ((0, 2), (1, 3)))
 
 
 class PlanTests(unittest.TestCase):
     def test_rise_from_rest_ends_in_the_standing_pose(self):
-        waypoints, error = su.plan_motion(BIOMIMETIC, RESTING, su.STAND_DEPTH, STAND)
+        phases, error = su.plan_rise(BIOMIMETIC, RESTING)
         self.assertIsNone(error)
-        self.assertEqual(len(waypoints), su.STEPS)
-        # The pose the trot starts from and returns to.
-        for got, want in zip(waypoints[-1], sg.standing_positions(BIOMIMETIC)):
+        self.assertEqual([(kind, name) for kind, name, _, _ in phases],
+                         [('move', 'tucking'), ('move', 'pushing up'), ('hold', 'holding'),
+                          ('move', 'stepping'), ('hold', 'holding'),
+                          ('move', 'stepping'), ('hold', 'holding')])
+        # The pose the trot starts from and returns to, held at the end.
+        for got, want in zip(phases[-1][2], STANDING):
             self.assertAlmostEqual(got, want, delta=0.05)
 
-    def test_rise_keeps_front_and_hind_legs_as_far_apart_as_resting(self):
+    def test_lying_down_ends_on_the_belly_with_the_feet_clear(self):
+        phases, error = su.plan_lower(BIOMIMETIC, STANDING)
+        self.assertIsNone(error)
+        last = moves(phases)[-1]
+        self.assertEqual(phases[-1][0], 'lower')
+        for got, want in zip(last, su.lying_positions(BIOMIMETIC)):
+            self.assertAlmostEqual(got, want, delta=0.05)
+        self.assertLess(su.TUCK_DEPTH, BELLY)                     # the belly carries the body
+        for leg, solver in enumerate(BIOMIMETIC.leg_solvers()):
+            q1, q2 = last[leg * 2: leg * 2 + 2]
+            self.assertAlmostEqual(solver.contact_depth(q1, q2), su.TUCK_DEPTH, delta=0.05)
+            self.assertLess(solver.pivots(q1, q2)['E'][1], BELLY - 2.0)   # elbows/knees too
+
+    def test_no_foot_slides_while_it_carries_the_body(self):
+        # Pushing up and lowering move the feet straight up and down; a step
+        # moves only the feet it lifts. Only the tuck, with the body on its
+        # belly, moves feet sideways on the floor.
         solvers = BIOMIMETIC.leg_solvers()
+        for phases, _ in (su.plan_rise(BIOMIMETIC, RESTING), su.plan_lower(BIOMIMETIC, STANDING)):
+            previous = None
+            for kind, name, value, lifted in phases:
+                if kind == 'hold':
+                    continue
+                for positions in value:
+                    feet = [s.pivots(*positions[i * 2: i * 2 + 2])['F'] for i, s in enumerate(solvers)]
+                    if previous is not None and name != 'tucking':
+                        for leg in range(4):
+                            if leg not in lifted:
+                                self.assertAlmostEqual(feet[leg][0], previous[leg][0], delta=0.01,
+                                                       msg=f'{name}: {su.LEGS[leg]}')
+                    previous = feet
 
-        def gap(positions):
-            pivots = [s.pivots(*positions[i * 2: i * 2 + 2]) for i, s in enumerate(solvers)]
-            return sg.leg_gap(pivots[0], pivots[2], solvers[0].contact_radius)
+    def test_the_steps_keep_the_trot_margins(self):
+        for phases, _ in (su.plan_rise(BIOMIMETIC, RESTING), su.plan_lower(BIOMIMETIC, STANDING)):
+            steps = [w for kind, name, value, _ in phases if name == 'stepping' for w in value]
+            self.assertEqual(len(steps), 2 * su.STEP_FRAMES)
+            margins = sg.margins(BIOMIMETIC, steps, su.STEP_MS, su.STAND_DEPTH)
+            self.assertGreaterEqual(margins['gap'], sg.MIN_LEG_GAP)
+            self.assertGreaterEqual(margins['change'], sg.CHANGE_POINT_MARGIN)
+            self.assertGreaterEqual(margins['fold'], sg.MIN_FOLD)
+            self.assertGreaterEqual(margins['clearance'], sg.MIN_CLEARANCE)
 
-        waypoints, _ = su.plan_motion(BIOMIMETIC, RESTING, su.STAND_DEPTH, STAND)
-        self.assertGreaterEqual(min(gap(w) for w in waypoints), gap(RESTING) - 0.1)
-        self.assertGreater(gap(waypoints[-1]), sg.MIN_LEG_GAP)
+    def test_rise_keeps_front_and_hind_legs_as_far_apart_as_resting(self):
+        phases, _ = su.plan_rise(BIOMIMETIC, RESTING)
+        self.assertGreaterEqual(min(gap(w) for w in moves(phases)), gap(RESTING) - 0.1)
+        self.assertGreater(gap(moves(phases)[-1]), sg.MIN_LEG_GAP)
 
     def test_every_waypoint_is_safe(self):
-        for start, depth, reach in ((RESTING, su.STAND_DEPTH, STAND),
-                                    (sg.standing_positions(BIOMIMETIC), su.CROUCH_DEPTH, (0.0, 0.0))):
-            waypoints, error = su.plan_motion(BIOMIMETIC, start, depth, reach)
+        for start, plan in ((RESTING, su.plan_rise), (BIOMIMETIC.mount_positions(), su.plan_rise),
+                            (su.lying_positions(BIOMIMETIC), su.plan_rise), (STANDING, su.plan_lower)):
+            phases, error = plan(BIOMIMETIC, start)
             self.assertIsNone(error)
             previous = start
-            for positions in waypoints:
+            for positions in moves(phases):
                 for leg, solver in enumerate(BIOMIMETIC.leg_solvers()):
                     q1, q2 = positions[leg * 2: leg * 2 + 2]
                     self.assertFalse(near_change_point(solver, q1, q2))
                     self.assertLessEqual(abs(q1 - previous[leg * 2]), su.MAX_STEP_DEG)
                     self.assertLessEqual(abs(q2 - previous[leg * 2 + 1]), su.MAX_STEP_DEG)
                 previous = positions
-
-    def test_crouch_keeps_elbows_knees_and_belly_off_the_floor(self):
-        waypoints, _ = su.plan_motion(BIOMIMETIC, sg.standing_positions(BIOMIMETIC), su.CROUCH_DEPTH)
-        last = waypoints[-1]
-        for leg, solver in enumerate(BIOMIMETIC.leg_solvers()):
-            self.assertGreaterEqual(su._clearance(solver, *last[leg * 2: leg * 2 + 2]), 5.0)
-            self.assertAlmostEqual(solver.contact_depth(*last[leg * 2: leg * 2 + 2]),
-                                   su.CROUCH_DEPTH, delta=0.05)
-        self.assertGreater(su.CROUCH_DEPTH, 26.1 + 5)   # belly plate
 
     def test_a_leg_folded_the_other_way_is_refused(self):
         solver = BIOMIMETIC.solver()
@@ -81,8 +123,8 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(ok)
         start = list(RESTING)
         start[0:2] = [float(b1), float(b2)]
-        waypoints, error = su.plan_motion(BIOMIMETIC, start, su.STAND_DEPTH, STAND)
-        self.assertIsNone(waypoints)
+        phases, error = su.plan_rise(BIOMIMETIC, start)
+        self.assertIsNone(phases)
         self.assertIn('FL is folded the other way', error)
 
     def test_wrapped_readings_are_brought_back_to_the_model(self):
@@ -144,7 +186,8 @@ class SequenceTests(unittest.TestCase):
         for got, want in zip(robot.armed, RESTING):
             self.assertAlmostEqual(got, want, delta=1e-6)
         self.assertEqual(robot.offsets_from[0], present)
-        self.assertEqual(len(robot.moves), su.STEPS)
+        # The servos followed, so every hold settled at its first read-back.
+        self.assertEqual([m for m, _ in robot.moves], moves(su.plan_rise(BIOMIMETIC, RESTING)[0]))
         self.assertTrue(all(duration == su.STEP_MS for _, duration in robot.moves))
 
         robot.moves.clear()
@@ -153,7 +196,64 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(sequence.stage, 'crouched', sequence.error)
         self.assertFalse(sequence.active)
         self.assertEqual(robot.caps, [su.FULL_PWM, su.FULL_PWM])     # never below full
-        self.assertEqual(len(robot.moves), su.STEPS)
+        self.assertEqual([m for m, _ in robot.moves], moves(su.plan_lower(BIOMIMETIC, STANDING)[0]))
+        self.assertIn('LYING DOWN', sequence.label())
+
+    def test_a_sagging_joint_is_held_on_its_target(self):
+        # FL's elbow sags 15 deg whenever its foot carries the body (below the
+        # belly plate): past the 12 deg read-back tolerance without the holds.
+        clock = [0.0]
+        solver = BIOMIMETIC.solver()
+
+        class Sagging(FakeRobot):
+            def move_all(self, positions, duration, record):
+                super().move_all(positions, duration, record)
+                if solver.contact_depth(*positions[0:2]) > BELLY:
+                    self.angles[0] -= 15.0
+                return True
+
+        robot = Sagging(list(RESTING))
+        sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
+        sequence.toggle()
+        self.drive(sequence, robot, clock, frames=400)
+        self.assertEqual(sequence.stage, 'standing', sequence.error)
+        self.assertLess(abs(robot.angles[0] - STANDING[0]), su.HOLD_TOLERANCE)
+        self.assertGreater(robot.moves[-1][0][0], STANDING[0] + 10.0)   # the goal leads the sag
+        for got, want in zip(robot.moves[-1][0][2:], STANDING[2:]):
+            self.assertAlmostEqual(got, want, delta=1e-6)            # the rest need nothing
+
+        # The first step lifts FL (with BR): it lifts without its correction.
+        rise = moves(su.plan_rise(BIOMIMETIC, RESTING)[0])
+        step_a = rise[4 + su.PUSH_STEPS]
+        first = next(m for m, _ in robot.moves if m[6:8] == step_a[6:8])
+        self.assertEqual(first[0:2], step_a[0:2])
+
+        # Lying down, the correction fades out: the last goal is the lying pose.
+        robot.moves.clear()
+        sequence.toggle()
+        self.drive(sequence, robot, clock, frames=400)
+        self.assertEqual(sequence.stage, 'crouched', sequence.error)
+        for got, want in zip(robot.moves[-1][0], su.lying_positions(BIOMIMETIC)):
+            self.assertAlmostEqual(got, want, delta=1e-6)
+
+    def test_a_wedged_joint_is_not_pushed_harder(self):
+        # FR's elbow sits 5 deg short at 500 mA: the legs are pressed against
+        # each other, and pushing it harder would only press them harder.
+        clock = [0.0]
+
+        class Wedged(FakeRobot):
+            def request_telemetry(self):
+                super().request_telemetry()
+                if self.armed is not None:
+                    self.replies[-1]['servos'][13].update(deg=self.angles[2] - 5.0, current=500)
+
+        robot = Wedged(list(RESTING))
+        sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
+        sequence.toggle()
+        self.drive(sequence, robot, clock)
+        self.assertEqual(sequence.stage, 'standing', sequence.error)
+        # No correction was ever added, and no hold waited out its tries.
+        self.assertEqual([m for m, _ in robot.moves], moves(su.plan_rise(BIOMIMETIC, RESTING)[0]))
 
     def test_unconfirmed_cap_stops_before_torque(self):
         clock = [0.0]
@@ -201,7 +301,7 @@ class SequenceTests(unittest.TestCase):
         robot = Weak(list(RESTING))
         sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
         sequence.toggle()
-        self.drive(sequence, robot, clock)
+        self.drive(sequence, robot, clock, frames=600)               # every hold tries its all
         self.assertEqual(sequence.stage, 'failed')
         self.assertFalse(sequence.active)                            # no trot from here
         self.assertIn('did not reach its standing pose', sequence.error)
@@ -271,16 +371,21 @@ class SequenceTests(unittest.TestCase):
 
     def test_hold_after_calibration_restores_full_output(self):
         clock = [0.0]
-        robot = FakeRobot(list(RESTING))
+        robot = FakeRobot(BIOMIMETIC.mount_positions())
         sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
         sequence.hold(BIOMIMETIC.mount_positions())
-        # Not standing (so no trot) until every servo confirms full output.
+        # A full-output mounting pose is still short of the walking stance.
         self.assertNotEqual(sequence.stage, 'standing')
         self.assertEqual(robot.caps, [su.FULL_PWM])
         self.drive(sequence, robot, clock)
-        self.assertEqual(sequence.stage, 'standing', sequence.error)
+        self.assertEqual(sequence.stage, 'mounted', sequence.error)
         self.assertTrue(sequence.active)
         self.assertEqual(robot.moves, [])           # holds the pose, nothing moves
+        self.assertTrue(sequence.toggle())
+        self.drive(sequence, robot, clock)
+        self.assertEqual(sequence.stage, 'standing', sequence.error)
+        self.assertEqual([m for m, _ in robot.moves],
+                         moves(su.plan_rise(BIOMIMETIC, BIOMIMETIC.mount_positions())[0]))
 
     def test_hold_refuses_to_stand_on_an_unconfirmed_cap(self):
         clock = [0.0]
@@ -309,6 +414,7 @@ class SequenceTests(unittest.TestCase):
 class ArmTests(unittest.TestCase):
     def test_arming_while_holding_never_drops_torque(self):
         with patch('serial.Serial') as port:
+            port.return_value.write.side_effect = len
             link = espnow.q8_espnow('mock')
             link.arm([0.0] * 8)
             port.return_value.write.reset_mock()

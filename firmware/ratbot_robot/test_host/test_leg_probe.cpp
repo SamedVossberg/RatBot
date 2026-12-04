@@ -93,6 +93,7 @@ const float DEG = 4096.0f / 360.0f;
 uint16_t out[100];
 
 void reset(int32_t start = 4600) {
+  prober.beginRequest();
   dxl = FakeBus{};
   for (uint8_t id = 11; id <= 19; ++id) {
     dxl.servos[id].position = start + (id - 11) * 10;
@@ -197,6 +198,9 @@ int main() {
   releasedAndRestored();
 
   // An abort request mid-sweep releases without the return move.
+  reset();
+  prober.requestAbort();  // shutdown while the request is still queued
+  assert(prober.run(one, 140, out) == ABORT_REQUEST && dxl.writes.empty());
   reset();
   onTick = [] { if (fakeClock > 400) prober.requestAbort(); };
   float far[8] = {120, 0, 0, 0, 0, 0, 0, 0};

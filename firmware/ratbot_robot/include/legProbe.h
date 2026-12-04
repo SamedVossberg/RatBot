@@ -83,6 +83,7 @@ class Prober {
   // Set by the command task before a probe is queued, cleared when it ends.
   volatile bool busy = false;
 
+  void beginRequest() { abortRequested = false; }
   void requestAbort() { abortRequested = true; }
 
   // Reply layout: tag, servo count, then per servo ID 11..19
@@ -116,7 +117,8 @@ class Prober {
     for (uint8_t i = 0; i < JOINTS; ++i) {
       uint8_t id = FIRST_ID + i;
       int32_t limit = CAP_MAX, value = pwm;
-      if (read(PWM_LIMIT, id, limit) && limit < value) value = limit;
+      if (!read(PWM_LIMIT, id, limit)) continue;
+      if (limit < value) value = limit;
       if (write(GOAL_PWM, id, value)) confirmed |= (1u << i);
     }
     out[1] = static_cast<uint16_t>(pwm);
@@ -169,9 +171,8 @@ class Prober {
 
  private:
   uint16_t execute(const float request[SLOTS], int32_t pwm, bool head, uint16_t out[100]) {
-    abortRequested = false;
     memset(joints, 0, sizeof(joints));
-    uint16_t status = prepare(request, pwm, head);
+    uint16_t status = abortRequested ? ABORT_REQUEST : prepare(request, pwm, head);
     if (status == OK) status = sweep();
     uint16_t finish = settle(status == OK);
     if (status == OK && finish != OK) status = finish;
@@ -278,6 +279,7 @@ class Prober {
     }
     for (uint8_t i = 0; i < SLOTS; ++i) {
       if (!joints[i].involved) continue;
+      if (abortRequested) return ABORT_REQUEST;
       joints[i].torqued = true;
       if (!write(TORQUE_ENABLE, FIRST_ID + i, 1)) return SETUP_FAILED;
     }

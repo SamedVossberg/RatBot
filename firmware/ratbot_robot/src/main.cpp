@@ -128,10 +128,35 @@ void OnDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {
 // FreeRTOS Task: ESP-NOW RX Handler (Priority 3 - HIGHEST)
 void espnowRxTask(void* parameter) {
   ESPNowMessage msg;
+  bool releaseAfterProbe = false;
+  auto releaseTorque = [&]() {
+    if (prober.busy) {
+      prober.requestAbort();
+      releaseAfterProbe = true;
+    } else {
+      q8.disableTorque();
+      q8.resetTorqueState();
+    }
+  };
 
   while (true) {
     // Wait for messages from onRecv() callback (blocking)
     if (xQueueReceive(rxQueue, &msg, portMAX_DELAY) == pdTRUE) {
+      if (msg.source == ESPNowMessage::PROBE_FINISHED) {
+        if (releaseAfterProbe) {
+          q8.disableTorque();
+          q8.resetTorqueState();
+          releaseAfterProbe = false;
+        }
+        q8.lockMotion(false);
+        prober.busy = false;
+        if (paired) esp_now_send(clientMac, msg.data, sizeof(DataMessage));
+        continue;
+      }
+      if (msg.source == ESPNowMessage::RELEASE) {
+        releaseTorque();
+        continue;
+      }
       uint8_t msgType = msg.data[0];
 
       // Handle PAIRING message
@@ -180,6 +205,12 @@ void espnowRxTask(void* parameter) {
 
         lastHeartbeatReceived = millis();  // Any DATA also counts as "alive"
         memcpy(&theirMsg, msg.data, sizeof(theirMsg));
+        theirMsg.data[sizeof(theirMsg.data) - 1] = '\0';
+        // The GUI's explicit release also applies when only the head is on.
+        if (strcmp(theirMsg.data, "0,0,0,0,0,0,0,0,0,0,0") == 0) {
+          releaseTorque();
+          continue;
+        }
         uint8_t result = q8.parseData(theirMsg.data);
 
         // myMsg params
@@ -251,6 +282,7 @@ void espnowRxTask(void* parameter) {
               bool queued = false;
               if (!prober.busy) {
                 // Lock before queueing, so no packet can reach the bus first.
+                prober.beginRequest();
                 prober.busy = true;
                 q8.lockMotion(true);
                 queued = xQueueSend(probeQueue, &request, 0) == pdTRUE;
@@ -331,9 +363,12 @@ void probeTask(void* parameter) {
       uint16_t status = request.head
           ? prober.runHead(request.excursion[0], request.pwm, reply.data)
           : prober.run(request.excursion, request.pwm, reply.data);
-      prober.busy = false;
-      q8.lockMotion(false);
-      esp_now_send(clientMac, (uint8_t*)&reply, sizeof(reply));
+      // The command task releases the bus and services any pending shutdown
+      // before it accepts another motion or reports the probe complete.
+      ESPNowMessage finished{};
+      finished.source = ESPNowMessage::PROBE_FINISHED;
+      memcpy(finished.data, &reply, sizeof(reply));
+      xQueueSend(rxQueue, &finished, portMAX_DELAY);
       queuePrint(MSG_INFO, "[PROBE] Finished with status %u\n", status);
     }
   }
@@ -356,10 +391,9 @@ void heartbeatMonitorTask(void* parameter) {
 #ifndef PERMANENT_PAIRING_MODE
         if (timeSinceLastMsg > HEARTBEAT_TIMEOUT_ROBOT) {
           queuePrint(MSG_DEBUG, "[HEARTBEAT] Timeout detected (%lums since last message)\n", timeSinceLastMsg);
-          // A running probe owns the bus; it releases torque itself on abort.
-          if (prober.busy) prober.requestAbort();
-          else q8.toggleTorque(0);   // Disable torque hardware
-          q8.resetTorqueState();     // Sync internal flag to match disabled state
+          ESPNowMessage release{};
+          release.source = ESPNowMessage::RELEASE;
+          xQueueSend(rxQueue, &release, portMAX_DELAY);
           unpair();
         }
 #endif
@@ -485,8 +519,9 @@ void serialOutputTask(void* parameter) {
       char c = Serial.read();
       if (c == 'p') {
         queuePrint(MSG_INFO, "[PAIRING] Force pairing mode requested\n");
-        q8.toggleTorque(0);        // Disable torque hardware
-        q8.resetTorqueState();     // Sync internal flag to match disabled state
+        ESPNowMessage release{};
+        release.source = ESPNowMessage::RELEASE;
+        xQueueSend(rxQueue, &release, portMAX_DELAY);
         unpair();
       } else if (c == 'd') {
         debugMode = !debugMode;

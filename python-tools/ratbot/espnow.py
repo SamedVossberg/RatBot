@@ -6,9 +6,11 @@ Python class that passes arguments to connected ESP32C3 controller, which
 then sends commands wirelessly to the robot via ESPNow.
 '''
 
+import math
 import serial
 
 DEFAULT_JOINTLIST = [i + 11 for i in range(8)]
+MAX_COMMAND_BYTES = 99  # controller readBytesUntil buffer, including room for our delimiter
 
 # Robot replies arrive from the controller as one line of 100 numbers. These
 # tags in the first number mark the replies used for leg detection; they sit
@@ -51,7 +53,11 @@ def decode_reply(values):
     """Decode a tagged reply, or return None for anything else."""
     if not values or values[0] not in TAGS:
         return None
+    if len(values) < 2:
+        return None
     if values[0] == TAG_TELEMETRY:
+        if len(values) < 2 + 4 * min(values[1], 9):
+            return None
         servos = {}
         for i in range(min(values[1], 9)):
             flags, position, current, error = values[2 + i * 4: 6 + i * 4]
@@ -63,6 +69,8 @@ def decode_reply(values):
             }
         return {'kind': 'telemetry', 'servos': servos}
     if values[0] == TAG_PROBE:
+        if len(values) < 2 + 6 * 9:
+            return None
         joints = []
         # Slots 0-7 are the leg joints (IDs 11-18); slot 8 is the head (ID 19).
         for i in range(9):
@@ -76,7 +84,9 @@ def decode_reply(values):
             })
         return {'kind': 'probe', 'status': values[1],
                 'status_text': STATUSES.get(values[1], 'unknown status'), 'joints': joints}
-    return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
+    if len(values) >= 3:
+        return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
+    return None
 
 class q8_espnow:
     def __init__(self, port, joint_list = DEFAULT_JOINTLIST, baud = 115200):
@@ -96,7 +106,12 @@ class q8_espnow:
         self.serialHandler = serial.Serial(self.DEVICENAME, self.BAUDRATE)
 
     def enable_torque(self):
-        self.serialHandler.write("0,0,0,0,0,0,0,0,0,0,1;".encode())
+        packet = b"0,0,0,0,0,0,0,0,0,0,1;"
+        try:
+            if self.serialHandler.write(packet) != len(packet):
+                return False
+        except OSError:
+            return False
         self.torque_on = True
         return True
     
@@ -187,10 +202,9 @@ class q8_espnow:
         torque already on, the goals are simply updated: dropping torque to
         re-arm would let a standing robot fall.
         """
-        if self.torque_on:
-            return self.move_all(model_positions, 0, False)
-        self.move_all(model_positions, 0, False)
-        return self.enable_torque()
+        if not self.move_all(model_positions, 0, False):
+            return False
+        return self.torque_on or self.enable_torque()
 
     def add_listener(self, listener):
         """listener(model angles, move ms) hears every leg command that goes out."""
@@ -198,14 +212,22 @@ class q8_espnow:
 
     def move_all(self, joints_pos, dur = 0, record = True):
         # Expects 8 positions in deg. For example: [0, 90, 0, 90, 0, 90, 0, 90]
-        model_pos = list(joints_pos)
         try:
-            joints_pos = [p + 360 * k for p, k in zip(joints_pos, self.turn_offsets)]
-            # If record is true, the 9th element is set to value 2. Else 0.
-            cmd = ",".join(map(str, joints_pos)) + f",{record*2}," + f"{dur}," + f"{int(self.torque_on)};" 
-            # print(cmd)
-            self.serialHandler.write(cmd.encode())
-        except:
+            model_pos = list(joints_pos)
+            if len(model_pos) != 8 or len(self.turn_offsets) != 8:
+                return False
+            positions = [p + 360 * k for p, k in zip(model_pos, self.turn_offsets)]
+            if not all(math.isfinite(p) for p in positions):
+                return False
+            # One servo tick is about 0.088 degrees. Two decimal places retain
+            # sub-tick precision and keep telemetry-derived goals in one packet.
+            angles = ",".join(f"{p:.2f}" for p in positions)
+            packet = f"{angles},{2 * int(bool(record))},{int(dur)},{int(self.torque_on)};".encode()
+            if len(packet) > MAX_COMMAND_BYTES:
+                return False
+            if self.serialHandler.write(packet) != len(packet):
+                return False
+        except (OSError, TypeError, ValueError, OverflowError):
             return False
         for listener in self.listeners:
             listener(model_pos, dur)

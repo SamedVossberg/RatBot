@@ -8,7 +8,7 @@ import pygame
 
 import eth_theme as eth
 import leg_geometry
-from leg_calibration import CHECKING, CONFIRM, FAILED, HOLD, MOVING, PICK
+from leg_calibration import CAPPING, CHECKING, CONFIRM, FAILED, HOLD, MEASURING, MOVING, PICK
 from leg_designs import design_for
 from pose_preview import PREVIEW_SIZE
 
@@ -67,7 +67,8 @@ class CalibrationPanel:
     def _render_calibration(self, surface, calibration):
         design = calibration.chosen()
         stage = calibration.stage
-        heading = {CONFIRM: 'READY TO CALIBRATE', MOVING: 'MOVING', CHECKING: 'CHECKING',
+        heading = {CONFIRM: 'READY TO CALIBRATE', MEASURING: 'READING JOINT POSITIONS',
+                   CAPPING: 'SETTING SERVO OUTPUT', MOVING: 'MOVING', CHECKING: 'CHECKING',
                    HOLD: 'HOLDING MOUNTING POSE', FAILED: 'CALIBRATION FAILED'}[stage]
         accent = eth.LOG_ERROR if stage == FAILED else (
             eth.POSE_ACCENT if stage == HOLD else eth.ACCENT)

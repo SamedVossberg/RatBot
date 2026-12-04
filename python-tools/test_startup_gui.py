@@ -47,7 +47,8 @@ class FakeLink:
 
     def request_telemetry(self):
         self.calls.append(('telemetry',))
-        self._reply(telemetry_values(self.angles + [0.0]))
+        powered = range(11, 19) if self.torque_on else ()
+        self._reply(telemetry_values(self.angles + [0.0], torque=powered))
 
     def start_probe(self, excursions, pwm):
         self.calls.append(('probe', list(excursions), pwm))
@@ -270,6 +271,26 @@ class StartupGuiTests(unittest.TestCase):
         self.run_gui(link, {}, frames=24, argv=('--legs', 'BIOMIMETIC'), held=held)
         self.assertFalse(any(c[0] in ('move', 'arm', 'send_jump') for c in link.calls), link.calls)
         self.assertNotIn(('torque', 1), link.calls)
+
+    def test_calibrate_immediately_after_released_biomimetic_startup(self):
+        from leg_calibration import LegCalibration
+        from leg_designs import BIOMIMETIC
+
+        link = FakeLink(HANGING, {})
+        with patch.object(LegCalibration, 'MOVE_MS', 0):
+            marks = self.run_gui(link, {
+                2: ('picker', key(pygame.K_l)),
+                3: ('choose', key(pygame.K_RETURN)),
+                4: ('confirm', key(pygame.K_RETURN)),
+                10: ('fit', key(pygame.K_RETURN)),
+            }, frames=15, argv=('--legs', 'BIOMIMETIC'))
+        self.assertEqual(link.calls[marks['confirm']:marks['fit']][0:2],
+                         [('telemetry',), ('cap', su.FULL_PWM)])
+        self.assertEqual(link.kinds()[marks['confirm']:marks['fit']],
+                         ['telemetry', 'cap', 'offsets', 'arm', 'move', 'telemetry'])
+        self.assertIn(('move', BIOMIMETIC.mount_positions(), 0), link.calls)
+        self.assertIn(('cap', su.FULL_PWM), link.calls[marks['fit']:])
+        self.assertEqual(link.calls[-1], ('torque', 0))
 
     def test_q8_legs_still_walk(self):
         link = FakeLink(HANGING, {})

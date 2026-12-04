@@ -46,6 +46,41 @@ def probe_values(status, joints):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_arm_with_tick_derived_positions_fits_one_controller_packet(self):
+        angles = [espnow.ticks_to_deg(t) for t in [4323, 5461, 4323, 5461, 3641, 4664, 3641, 4664]]
+        with patch('serial.Serial') as port:
+            port.return_value.write.side_effect = len
+            link = espnow.q8_espnow('mock')
+            link.turn_offsets = [1, -1] * 4
+            self.assertTrue(link.arm(iter(angles)))
+            parked, enabled = [c.args[0] for c in port.return_value.write.call_args_list]
+            self.assertLessEqual(len(parked), 99)
+            joints = parked.removesuffix(b';').split(b',')
+            self.assertEqual(joints[8:], [b'0', b'0', b'0'])
+            for field, angle, offset in zip(joints, angles, link.turn_offsets):
+                self.assertAlmostEqual(float(field), angle + 360 * offset, delta=0.005)
+            self.assertTrue(enabled.endswith(b',1;'))
+
+    def test_failed_or_oversized_park_never_enables_torque(self):
+        with patch('serial.Serial') as port:
+            link = espnow.q8_espnow('mock')
+            for pose in ([1e30] * 8, [0.0] * 7, [math.nan] * 8):
+                self.assertFalse(link.arm(pose))
+            port.return_value.write.assert_not_called()
+            port.return_value.write.return_value = 5
+            self.assertFalse(link.arm([0.0] * 8))
+            port.return_value.write.assert_called_once()
+            port.return_value.write.reset_mock()
+            port.return_value.write.side_effect = OSError
+            self.assertFalse(link.arm([0.0] * 8))
+            port.return_value.write.assert_called_once()
+            self.assertFalse(link.torque_on)
+
+    def test_incomplete_tagged_replies_are_ignored(self):
+        for fields in ([espnow.TAG_CAP], [espnow.TAG_CAP, 885], [espnow.TAG_PROBE, 0],
+                       [espnow.TAG_TELEMETRY, 9, 1, 2]):
+            self.assertIsNone(espnow.decode_reply(fields))
+
     def test_reply_lines_parse_and_text_lines_do_not(self):
         self.assertEqual(espnow.parse_values(b'61001 9 1 2\r\n'), [61001, 9, 1, 2])
         self.assertIsNone(espnow.parse_values('[PAIRING] Paired successfully'))
@@ -73,6 +108,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_turn_offsets_keep_commands_on_the_servos_turn(self):
         with patch('serial.Serial') as port:
+            port.return_value.write.side_effect = len
             link = espnow.q8_espnow('mock')
             # ID16 read -5 deg past its edge at power-up: the reading says 355.
             offsets = link.set_turn_offsets([52.7, 129.0, 52.7, 129.0, -41.3, 355.0, -41.3, 57.0],

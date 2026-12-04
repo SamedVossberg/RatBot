@@ -16,7 +16,8 @@ DIRECTION_NAMES = {'f': 'forward', 'b': 'backward', 'l': 'turning left', 'r': 't
 WALKING_TITLES = {'b': 'Walking backward', 'l': 'Turning left', 'r': 'Turning right'}
 STAGE_TITLES = {'released': 'Legs released', 'measuring': 'Reading the joints',
                 'capping': 'Setting servo output', 'rising': 'Standing up', 'standing': 'Standing',
-                'lowering': 'Lying down', 'crouched': 'Crouched', 'checking': 'Checking the joints'}
+                'lowering': 'Lying down', 'crouched': 'Crouched', 'checking': 'Checking the joints',
+                'mounted': 'Holding mounting pose'}
 DOUBLE_CLICK_S = 0.4
 
 

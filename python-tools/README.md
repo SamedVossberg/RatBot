@@ -40,8 +40,10 @@ the robot so the legs hang free and press Enter. Each joint is swept gently to
 its stop and back, and the stops are matched against recordings; the first time,
 pick the fitted design and press R to record it. `--legs Q8` or
 `--legs BIOMIMETIC` skips detection. Biomimetic legs start released: set the
-robot on its feet and press **T** to stand up, **T** again to crouch. See
-[Leg designs](docs/leg_designs.md) for how the sweeps are kept safe.
+robot down and press **T** to stand up (about 10 s), **T** again to lie down
+on its belly (about 7 s). It needs no help either way. See
+[Leg designs](docs/leg_designs.md) for how the sweeps are kept safe and how
+the robot stands up.
 
 ### Learned gaits (biomimetic legs)
 

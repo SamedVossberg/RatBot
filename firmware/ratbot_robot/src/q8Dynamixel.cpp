@@ -76,7 +76,8 @@ uint16_t q8Dynamixel::checkBattery(){
 }
 
 void q8Dynamixel::enableTorque(){
-  _dxl.torqueOn(BROADCAST_ID);
+  // ID 19 is armed separately by moveHead after its goal and cap are set.
+  for (uint8_t id : _DXL) _dxl.torqueOn(id);
 }
 
 void q8Dynamixel::disableTorque(){
@@ -95,6 +96,7 @@ void q8Dynamixel::resetTorqueState(){
   // Reset the internal torque flag to match disabled state
   // Used after connection loss when torque was already disabled
   _torqueFlag = false;
+  _prevTorqueFlag = false;
 }
 
 void q8Dynamixel::setOpMode(){
@@ -285,7 +287,7 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
     fields[index++] = std::atof(token);
     token = strtok(nullptr, ",");
   }
-  if (token == nullptr && _motionLocked) return 0;
+  if (index != 8 || token == nullptr) return 0;
   if (token != nullptr) {                  // 9th value is for special token
     _specialCmd = std::atoi(token);
     token = strtok(nullptr, ",");
@@ -329,27 +331,26 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
       return 0;
     }
   }
+  const char* duration = token;
+  const char* torque = strtok(nullptr, ",");
+  if (!duration || !torque || (strcmp(torque, "0") != 0 && strcmp(torque, "1") != 0)
+      || strtok(nullptr, ",") != nullptr) return 0;
   for (int i = 0; i < index; i++) _posArray[i] = _deg2Dxl(fields[i]);
-  if (token != nullptr) {                   // 10th value is vel/acc profiles
-    _profile = std::atoi(token);
-    token = strtok(nullptr, ",");
-    if ((_profileValid && _profile != _prevProfile) ||
-        (!_profileValid && millis() - _lastProfileAttempt >= 250)){
-      Serial.print("[ROBOT] Profile changed: "); Serial.println(_profile);
-      setProfile(_profile);
-    }
+  _profile = std::atoi(duration);
+  if ((_profileValid && _profile != _prevProfile) ||
+      (!_profileValid && millis() - _lastProfileAttempt >= 250)){
+    Serial.print("[ROBOT] Profile changed: "); Serial.println(_profile);
+    setProfile(_profile);
   }
-  if (token != nullptr) {                    // 1th value is torque enable/disable
-    _torqueFlag = (std::atoi(token) == 1);
-    if (_torqueFlag != _prevTorqueFlag){
-      Serial.println(_torqueFlag ? "[ROBOT] Torque on" : "[ROBOT] Torque off");
-      toggleTorque(_torqueFlag);
-      _prevTorqueFlag = _torqueFlag;
-      return 0;
-    }
+  _torqueFlag = *torque == '1';
+  if (_torqueFlag != _prevTorqueFlag){
+    Serial.println(_torqueFlag ? "[ROBOT] Torque on" : "[ROBOT] Torque off");
+    toggleTorque(_torqueFlag);
+    _prevTorqueFlag = _torqueFlag;
+    if (_torqueFlag) return 0;
   }
   bulkWrite(_posArray);
-  return check - 0;
+  return check;
 }
 
 int32_t q8Dynamixel::_deg2Dxl(float deg){

@@ -70,7 +70,6 @@ frame('TROT', idle, [(stamp, 'INFO', 'Change legs')], 'gui_legs_picker.png', cal
 cal.choose()
 frame('TROT', idle, [(stamp, 'INFO', 'Calibrating Biomimetic legs.')],
       'gui_legs_confirm.png', cal)
-cal.confirm()
 cal.stage = HOLD
 frame('TROT', idle, [(stamp, 'INFO', 'Driving to the mounting pose. Keep hands clear.')],
       'gui_legs_hold.png', cal)

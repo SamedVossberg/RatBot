@@ -24,6 +24,10 @@ from test_leg_detection import HANGING, SQURO_WALLS
 from test_startup_gui import FakeLink, key
 from test_stand_up import RESTING
 
+# GUI frame by which T, pressed at frame 12, has stood the robot up: about
+# 4.1 s of tuck, push and two steps at up to 200 frames a second.
+STOOD = 1100
+
 
 def peak_lift(profile):
     """The lift at the highest swing frame: an odd frame count straddles the sine's peak."""
@@ -550,8 +554,8 @@ class GuiTests(Home):
     def test_trot_only_after_standing_then_back_to_the_stance(self):
         link = FakeLink(RESTING, SQURO_WALLS)
         standing_at = []
-        held = lambda name, n: (name == 'move' and (5 <= n <= 9 or 700 <= n <= 950))
-        self.run_gui(link, 1000, held, script={12: key(pygame.K_t), 760: key(pygame.K_t)})
+        held = lambda name, n: (name == 'move' and (5 <= n <= 9 or STOOD + 50 <= n <= STOOD + 300))
+        self.run_gui(link, STOOD + 350, held, script={12: key(pygame.K_t), STOOD + 110: key(pygame.K_t)})
         moves = [c for c in link.calls if c[0] == 'move']
         # Before T nothing moved, even with W held.
         first_arm = link.kinds().index('arm')
@@ -567,8 +571,8 @@ class GuiTests(Home):
 
     def test_g_switches_to_the_fast_trot_while_standing(self):
         link = FakeLink(RESTING, SQURO_WALLS)
-        held = lambda name, n: name == 'move' and 700 <= n <= 900
-        self.run_gui(link, 950, held, script={12: key(pygame.K_t), 650: key(pygame.K_g)})
+        held = lambda name, n: name == 'move' and STOOD + 50 <= n <= STOOD + 250
+        self.run_gui(link, STOOD + 300, held, script={12: key(pygame.K_t), STOOD: key(pygame.K_g)})
         durations = [c[2] for c in link.calls if c[0] == 'move']
         self.assertIn(sg.FAST.frame_ms, durations, 'no fast trot frames were sent')
         self.assertNotIn(sg.SLOW.frame_ms, durations)
@@ -576,9 +580,9 @@ class GuiTests(Home):
 
     def test_g_reaches_the_learned_gaits_and_w_streams_them(self):
         link = FakeLink(RESTING, SQURO_WALLS)
-        held = lambda name, n: name == 'move' and 700 <= n <= 900
-        self.run_gui(link, 950, held, script={12: key(pygame.K_t), 650: key(pygame.K_g),
-                                              655: key(pygame.K_g)})
+        held = lambda name, n: name == 'move' and STOOD + 50 <= n <= STOOD + 250
+        self.run_gui(link, STOOD + 300, held, script={12: key(pygame.K_t), STOOD: key(pygame.K_g),
+                                                      STOOD + 5: key(pygame.K_g)})
         quiet = sg.TableProfile(*sg.LEARNED[0])
         moves = [c for c in link.calls if c[0] == 'move']
         streamed = [c for c in moves if c[2] == 0]
@@ -591,9 +595,9 @@ class GuiTests(Home):
 
     def test_with_a_learned_gait_selected_s_walks_backward(self):
         link = FakeLink(RESTING, SQURO_WALLS)
-        held = lambda name, n: name == 'move' and 700 <= n <= 900
-        self.run_gui(link, 950, held, script={12: key(pygame.K_t), 650: key(pygame.K_g),
-                                              655: key(pygame.K_g)}, direction='b')
+        held = lambda name, n: name == 'move' and STOOD + 50 <= n <= STOOD + 250
+        self.run_gui(link, STOOD + 300, held, script={12: key(pygame.K_t), STOOD: key(pygame.K_g),
+                                                      STOOD + 5: key(pygame.K_g)}, direction='b')
         backward = sg.build_trot(BIOMIMETIC, sg.REVERSE)['b']
         moves = [c for c in link.calls if c[0] == 'move']
         frames = [c for c in moves if c[2] == sg.REVERSE.frame_ms]

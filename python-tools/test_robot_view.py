@@ -47,7 +47,8 @@ class ProfileTests(unittest.TestCase):
 
 class ListenerTests(unittest.TestCase):
     def test_every_leg_command_sent_reaches_the_listeners_in_model_terms(self):
-        with patch('serial.Serial'):
+        with patch('serial.Serial') as port:
+            port.return_value.write.side_effect = len
             link = espnow.q8_espnow('mock')
         heard = []
         link.add_listener(lambda angles, ms: heard.append((angles, ms)))
@@ -56,7 +57,7 @@ class ListenerTests(unittest.TestCase):
         self.assertTrue(link.move_all(pose, 40, False))
         self.assertEqual(heard, [(pose, 40)])                 # before the whole-turn offsets
         sent = link.serialHandler.write.call_args[0][0].decode()
-        self.assertTrue(sent.startswith('360.0,1.0,'))
+        self.assertEqual(list(map(float, sent.split(',')[:2])), [360.0, 1.0])
         link.serialHandler.write.side_effect = OSError
         self.assertFalse(link.move_all(pose, 40, False))
         self.assertEqual(len(heard), 1)                       # nothing went out, nothing heard
@@ -225,7 +226,7 @@ class ViewTests(unittest.TestCase):
 class GuiTests(unittest.TestCase):
     def test_the_view_hears_the_stand_up_and_walking_backward(self):
         import tempfile
-        from test_head_and_trot import GuiTests as Harness
+        from test_head_and_trot import STOOD, GuiTests as Harness
         from test_leg_detection import SQURO_WALLS
         from test_startup_gui import FakeLink, key
         from test_stand_up import RESTING
@@ -237,10 +238,10 @@ class GuiTests(unittest.TestCase):
             return original(view, angles, move_ms)
 
         link = FakeLink(RESTING, SQURO_WALLS)
-        held = lambda name, n: name == 'move' and 700 <= n <= 800
+        held = lambda name, n: name == 'move' and STOOD + 50 <= n <= STOOD + 150
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'Q8BOT_HOME': home}), \
                 patch.object(rv.RobotView, 'legs', spy):
-            Harness.run_gui(None, link, 850, held, script={12: key(pygame.K_t)}, direction='b')
+            Harness.run_gui(None, link, STOOD + 200, held, script={12: key(pygame.K_t)}, direction='b')
         sent = [(c[1], c[2]) for c in link.calls if c[0] == 'move']
         self.assertGreater(len(sent), 30)
         # First the released legs as measured before torque comes on, shown at

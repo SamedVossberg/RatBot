@@ -76,6 +76,7 @@ extern volatile RobotState robotState;
 
 // FreeRTOS Message Structures
 struct ESPNowMessage {
+  enum Source { RADIO, PROBE_FINISHED, RELEASE } source = RADIO;
   uint8_t mac[6];
   uint8_t data[250];
   int len;

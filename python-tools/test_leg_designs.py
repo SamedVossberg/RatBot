@@ -17,7 +17,8 @@ import pygame
 from calibration_panel import CalibrationPanel
 from control_panel import ControlPanel, WINDOW_SIZE
 import espnow
-from leg_calibration import CHECKING, CONFIRM, FAILED, HOLD, MOVING, PICK, LegCalibration
+from leg_calibration import CAPPING, CHECKING, CONFIRM, FAILED, HOLD, MEASURING, MOVING, PICK, LegCalibration
+from stand_up import FULL_PWM
 from leg_designs import BIOMIMETIC, FULL_RANGE, LEG_DESIGNS, Q8, deg_to_ticks
 from sitting_pose import SittingPose
 from squro_solver import MEASURED_PIVOTS, squro_solver
@@ -241,7 +242,11 @@ class CalibrationTests(unittest.TestCase):
         self.assertTrue(self.cal.choose())
         self.assertEqual(self.cal.stage, CONFIRM)
         self.assertTrue(self.cal.confirm())
+        self.prepare_move()
         self.assertEqual(self.cal.stage, MOVING)
+        start = self.robot.arm.call_args.args[0]
+        self.assertAlmostEqual(start[0], BIOMIMETIC.mount_positions()[0], delta=0.05)
+        self.assertEqual(self.robot.set_turn_offsets.call_args.args[1], start)
         self.robot.move_all.assert_called_once_with(BIOMIMETIC.mount_positions(),
                                                     LegCalibration.MOVE_MS, False)
         self.cal.update()
@@ -249,7 +254,7 @@ class CalibrationTests(unittest.TestCase):
         self.clock[0] += LegCalibration.MOVE_MS / 1000
         self.cal.update()
         self.assertEqual(self.cal.stage, CHECKING)
-        self.robot.request_telemetry.assert_called_once()
+        self.assertEqual(self.robot.request_telemetry.call_count, 2)
         self.assertFalse(self.cal.finish())       # not before every joint is confirmed
         self.cal.feed(self.telemetry(BIOMIMETIC.mount_positions()))
         self.assertEqual(self.cal.stage, HOLD)
@@ -259,13 +264,38 @@ class CalibrationTests(unittest.TestCase):
 
     def telemetry(self, angles, **flags):
         from test_leg_detection import telemetry_values
+        flags.setdefault('torque', range(11, 19))
         return espnow.decode_reply(telemetry_values(list(angles) + [0.0], **flags))
+
+    def prepare_move(self, confirmed=0xFF):
+        self.assertEqual(self.cal.stage, MEASURING)
+        present = BIOMIMETIC.mount_positions()
+        present[0] += 360
+        self.cal.feed(self.telemetry(present, torque=()))
+        self.assertEqual(self.cal.stage, CAPPING)
+        self.robot.set_output_cap.assert_called_with(FULL_PWM)
+        self.cal.feed({'kind': 'cap', 'pwm': FULL_PWM, 'confirmed': confirmed})
+
+    def test_calibration_does_not_arm_on_partial_cap_confirmation(self):
+        self.cal.open_picker()
+        self.cal.choose()
+        self.cal.confirm()
+        self.prepare_move(0x7F)
+        self.assertEqual(self.cal.stage, FAILED)
+        self.robot.arm.assert_not_called()
+        self.robot.move_all.assert_not_called()
+
+    def test_released_joint_at_target_does_not_count_as_holding(self):
+        self.moved_and_checked(self.telemetry(BIOMIMETIC.mount_positions(), torque=range(11, 18)))
+        self.assertEqual(self.cal.stage, FAILED)
+        self.assertEqual(self.cal.diagnosis.category, 'torque')
 
     def moved_and_checked(self, reply):
         self.cal.open_picker()
         self.cal.cursor = self.cal.ORDER.index('BIOMIMETIC')
         self.cal.choose()
         self.cal.confirm()
+        self.prepare_move()
         self.clock[0] += LegCalibration.MOVE_MS / 1000
         self.cal.update()
         if reply is not None:
@@ -306,10 +336,12 @@ class CalibrationTests(unittest.TestCase):
         self.cal.open_picker()
         self.cal.cursor = self.cal.ORDER.index('BIOMIMETIC')
         self.cal.choose()
-        self.assertFalse(self.cal.confirm())
+        self.assertTrue(self.cal.confirm())
+        self.prepare_move()
         self.assertEqual(self.cal.stage, FAILED)
         self.robot.move_all.return_value = True
         self.assertTrue(self.cal.confirm())
+        self.prepare_move()
         self.assertEqual(self.cal.stage, MOVING)
 
     def test_cancel_leaves_the_fitted_design_untouched(self):
@@ -363,7 +395,7 @@ class CalibrationRenderTests(unittest.TestCase):
             self.assertEqual(surface.get_size(), (800, 480))
             self.assertTrue(cal.label())
             stages.append(cal.stage)
-        self.assertEqual(stages, [PICK, CONFIRM, MOVING, HOLD])
+        self.assertEqual(stages, [PICK, CONFIRM, MEASURING, HOLD])
 
     def test_picker_renders_for_every_design_under_the_cursor(self):
         view = CalibrationPanel()
@@ -430,7 +462,8 @@ class OperateIntegrationTests(unittest.TestCase):
              patch.object(ControlPanel, 'draw', draw), \
              patch.object(pygame.event, 'get', side_effect=events), \
              patch.object(InputHandler, 'is_movement_input', return_value=False), \
-             patch.object(InputHandler, 'is_action_pressed', return_value=False), \
+             patch.object(InputHandler, 'is_action_pressed',
+                          side_effect=lambda name: name == 'exit' and frame[0] in (5, 6)), \
              patch('time.sleep'), \
              patch.object(sys, 'argv', ['operate.py', 'mock-port', '--legs', 'Q8']):
             runpy.run_path(str(ROOT / 'ratbot' / 'operate.py'), run_name='__main__')

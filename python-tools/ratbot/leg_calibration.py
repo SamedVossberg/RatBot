@@ -19,9 +19,10 @@ import time
 
 from leg_designs import DEFAULT_DESIGN, LEG_DESIGNS, design_for
 from servo_health import Diagnosis, check, no_answer
+from stand_up import FULL_PWM, model_angles
 
-PICK, CONFIRM, MOVING, CHECKING, HOLD, FAILED = (
-    'PICK', 'CONFIRM', 'MOVING', 'CHECKING', 'HOLD', 'FAILED')
+PICK, CONFIRM, MEASURING, CAPPING, MOVING, CHECKING, HOLD, FAILED = (
+    'PICK', 'CONFIRM', 'MEASURING', 'CAPPING', 'MOVING', 'CHECKING', 'HOLD', 'FAILED')
 
 
 class LegCalibration:
@@ -87,20 +88,27 @@ class LegCalibration:
         return True
 
     def confirm(self):
-        """Send the mounting pose. Torque must already be on."""
+        """Read the detached joints before arming and driving the mounting pose."""
         if self.stage not in (CONFIRM, FAILED):
             return False
-        design = self.chosen()
-        if not self.robot.move_all(design.mount_positions(), self.MOVE_MS, False):
+        self.error = self.diagnosis = None
+        self.stage = MEASURING
+        self._deadline = self.clock() + self.REPLY_TIMEOUT
+        self.robot.request_telemetry()
+        return True
+
+    def _drive_mount(self):
+        start = model_angles(self.chosen(), self._present)
+        self.robot.set_turn_offsets(self._present, start)
+        if not self.robot.arm(start):
+            self._failed('Could not arm the measured pose.', no_answer())
+        elif not self.robot.move_all(self.chosen().mount_positions(), self.MOVE_MS, False):
             self._failed('Could not send the mounting pose.', Diagnosis(
                 'communication', 'the controller did not take the command',
                 'Check that the controller dongle is plugged in, then retry.'))
-            return False
-        self.stage = MOVING
-        self.error = None
-        self.diagnosis = None
-        self.move_until = self.clock() + self.MOVE_MS / 1000
-        return True
+        else:
+            self.stage = MOVING
+            self.move_until = self.clock() + self.MOVE_MS / 1000
 
     def update(self):
         """Once the commanded move has had time, read the servos back."""
@@ -108,17 +116,39 @@ class LegCalibration:
             self.stage = CHECKING
             self.robot.request_telemetry()
             self._deadline = self.clock() + self.REPLY_TIMEOUT
-        elif self.stage == CHECKING and self.clock() > self._deadline:
-            self._failed('No reply after the move.', no_answer())
+        elif self.stage in (MEASURING, CAPPING, CHECKING) and self.clock() > self._deadline:
+            self._failed('Timed out waiting for the robot.', no_answer())
         return None
 
     def feed(self, reply):
         """HOLD only when every joint reached the mounting pose."""
+        if self.stage == MEASURING and reply['kind'] == 'telemetry':
+            problem = check(reply)
+            if problem:
+                self._failed('Could not measure the starting pose.', problem)
+                return
+            self._present = [reply['servos'][i]['deg'] for i in range(11, 19)]
+            self.stage = CAPPING
+            self._deadline = self.clock() + self.REPLY_TIMEOUT
+            self.robot.set_output_cap(FULL_PWM)
+            return
+        if self.stage == CAPPING and reply['kind'] == 'cap':
+            if reply['pwm'] == FULL_PWM and reply['confirmed'] == 0xFF:
+                self._drive_mount()
+            else:
+                self._failed('Mounting move blocked.', Diagnosis(
+                    'state', 'the leg servos did not confirm the requested output cap',
+                    'Check the servo connections and retry.'))
+            return
         if reply['kind'] != 'telemetry' or self.stage != CHECKING:
             return
         problem = check(reply, self.chosen().mount_positions())
         if problem:
             self._failed('Mounting pose not reached.', problem)
+        elif not all(reply['servos'][i]['torque'] for i in range(11, 19)):
+            self._failed('Mounting pose is not held.', Diagnosis(
+                'torque', 'one or more leg servos have torque off',
+                'Support the body and retry before fitting the linkages.'))
         else:
             self.stage = HOLD
 
@@ -159,6 +189,8 @@ class LegCalibration:
                     'Enter: drive to mounting pose   Esc: cancel')
         if self.stage == MOVING:
             return f'{design.title}  |  Driving to mounting pose...  |  Esc: cancel'
+        if self.stage in (MEASURING, CAPPING):
+            return f'{design.title}  |  Preparing the mounting move...  |  Esc: cancel'
         if self.stage == CHECKING:
             return f'{design.title}  |  Checking every joint got there...  |  Esc: cancel'
         if self.stage == HOLD:

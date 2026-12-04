@@ -178,7 +178,7 @@ def advance_calibration():
             log.info(calibration.error)
     elif stage in (CONFIRM, FAILED):
         if calibration.confirm():
-            log.info("Driving to the mounting pose. Keep hands clear.")
+            log.info("Preparing the mounting move. Keep hands clear.")
         else:
             log.error(calibration.error)
     elif stage == HOLD:
@@ -263,7 +263,7 @@ while True:
         log.info("Leg calibration cancelled.")
         escape_pressed = False
     if (any(event.type == pygame.QUIT for event in events) or escape_pressed
-            or (not calibration.active and input_handler.is_action_pressed('exit'))):
+            or (use_joystick and not calibration.active and input_handler.is_action_pressed('exit'))):
         break
 
     control_panel.handle_mouse(events)
@@ -279,7 +279,8 @@ while True:
         calibration_keys(events)
     elif input_handler.keyboard_action_pressed_once('change_legs', events):
         if (sitting_pose.blocks_movement() or rearing_pose.blocks_movement() or
-                (stand_up is not None and stand_up.stage in ('measuring', 'capping', 'rising', 'lowering'))):
+                (trot is not None and trot.walking) or
+                (stand_up is not None and stand_up.stage in ('measuring', 'capping', 'rising', 'lowering', 'checking'))):
             log.info("Finish the current pose before changing legs.")
         else:
             gait_manager.stop()
@@ -479,8 +480,6 @@ while True:
             greet(q8)
             move_xy(pos_x, pos_y, 1000)  # Return to rest position
             time.sleep(0.2)
-        elif input_handler.is_action_pressed('exit'):
-            break
 
     # Drain replies while sitting as well as while operating a gait.
     replies, lines = drain()
