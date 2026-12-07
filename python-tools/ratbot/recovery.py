@@ -34,6 +34,10 @@ from squro_gait import (CHANGE_POINT_MARGIN, GAIT_DIR, LEGS, MIN_FOLD, MIN_LEG_G
                         table_margins)
 
 RECOVERY_FILE = 'ratbot_recovery.json'
+# Rearing (U): up on the hind feet and the tail, hold, back on all four feet, from
+# standing. Same format and limits, played the same way (StandUp.get_up); found
+# by RL on the full MuJoCo model (robot/rl, Rat-Rear-Flat, tools/rear_table.py).
+REAR_FILE = 'ratbot_rear.json'
 
 
 def unsafe_reason(design, frames):
