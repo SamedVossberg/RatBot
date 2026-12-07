@@ -17,8 +17,9 @@ into the floor than it started. The legs use full servo output throughout:
 before torque comes on, and before lying down, every leg servo must confirm the
 full output cap.
 
-Every motion ends with the servos read back: a joint far short of its goal
-fails the motion as well. Any failure is diagnosed (servo_health) - the robot
+Every motion ends with the servos read back once they settle: a joint further
+short of its goal than the servos sag under the body's weight fails the motion
+as well. Any failure is diagnosed (servo_health) - the robot
 or a servo not answering, a servo fault, a joint without the torque to get
 there, or a start pose the motion cannot begin from - and the diagnosis is
 shown on screen and logged.
@@ -42,7 +43,13 @@ from squro_gait import LEGS, STAND_DEPTH, STAND_REACH_FRONT, STAND_REACH_HIND, T
 FULL_PWM = 885             # Goal PWM, 100 % duty
 CROUCH_DEPTH = 34.0        # ground below the servo axes when crouched
 STEPS = 24
-STEP_MS = 100
+STEP_MS = 50
+SETTLE_S = 0.3             # after the last waypoint, before the read-back
+# The servos hold position with P control only (firmware P gain 400, no I
+# term), so a joint carrying the body settles short of its goal: up to 20 deg
+# on a front shoulder standing, on the robot. Further short than this, a joint
+# is blocked or out of torque.
+SAG_TOLERANCE = 25.0
 MAX_STEP_DEG = 12.0
 MIN_CLEARANCE = 2.0        # mm between elbow/knee and the floor
 START_TOLERANCE = 5.0      # deg between a measured joint and its IK solution
@@ -213,15 +220,15 @@ class StandUp:
         if reply['kind'] == 'telemetry' and self.stage == 'measuring':
             return self._begin_rise(reply)
         elif reply['kind'] == 'telemetry' and self.stage == 'checking':
-            problem = check(reply, self._commanded)
+            problem = check(reply, self._commanded, tolerance=SAG_TOLERANCE)
             if problem:
                 return self._fail(f'the robot did not reach its {self._after_check} pose', problem)
             self.stage = self._after_check
             self.active = self.stage == 'standing'
         elif reply['kind'] == 'telemetry' and self._diagnosing:
             self._diagnosing = False
-            self._diagnosed(check(reply, self._commanded if self._armed else None)
-                            or intermittent(self.error))
+            self._diagnosed(check(reply, self._commanded if self._armed else None,
+                                  tolerance=SAG_TOLERANCE) or intermittent(self.error))
         elif reply['kind'] == 'cap' and self.stage == 'capping':
             if reply['confirmed'] != 0xFF:
                 missing = [11 + i for i in range(8) if not reply['confirmed'] & (1 << i)]
@@ -258,6 +265,8 @@ class StandUp:
                     'Check that the controller dongle is plugged in, then press T.'))
             self._commanded = positions
             self._until = now + STEP_MS / 1000.0
+            if not self._steps and self._then != 'recovering':
+                self._until += SETTLE_S        # loaded joints are still catching up
             return None
         if self._then == 'recovering':
             # At the get-up motion's first frame: play it from here.

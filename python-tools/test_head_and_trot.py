@@ -450,22 +450,44 @@ class LearnedGaitTests(unittest.TestCase):
             self.assertTrue(trot.switch_gait())
         p = trot.profile
         self.assertTrue(trot.start_movement('fl'))         # a diagonal falls back to forward
-        self.assertEqual(trot.tick(), (p.frames[0], p.ease_ms))
+        self.assertEqual(trot.tick(), (p.ramp[0], p.ease_ms))
         self.assertIsNone(trot.tick())                     # waits out the ease
         clock.now += p.ease_ms / 1000
-        self.assertIsNone(trot.tick())                     # frame 0 is where the ease ended
+        self.assertIsNone(trot.tick())                     # the ramp starts where the ease ended
         clock.now += 0.0051
-        self.assertEqual(trot.tick(), (p.frames[1], 0))    # move time 0: no servo profile
+        self.assertEqual(trot.tick(), (p.ramp[1], 0))      # move time 0: no servo profile
         self.assertIsNone(trot.tick())                     # nothing new within the same 5 ms
         clock.now += 0.0123                                # a late loop skips a frame, not the beat
-        self.assertEqual(trot.tick(), (p.frames[3], 0))
+        self.assertEqual(trot.tick(), (p.ramp[3], 0))
+        clock.now += sg.TABLE_RAMP_S                       # then the table, in the same phase
+        count = len(p.ramp) + 3
+        self.assertEqual(trot.tick(), (p.frames[count % len(p.frames)], 0))
         clock.now += p.cycle_s + 0.005                     # wraps around the cycle
-        self.assertEqual(trot.tick(), (p.frames[4], 0))
+        self.assertEqual(trot.tick(), (p.frames[(count + 1) % len(p.frames)], 0))
         self.assertFalse(trot.switch_gait())               # not while walking
         self.assertEqual(trot.stop(), (sg.standing_positions(BIOMIMETIC), p.ease_ms))
         for _ in range(len(trot.profiles) - trot.index):
             trot.switch_gait()
         self.assertEqual(trot.current_gait, 'TROT')        # G wraps round to the slow trot
+
+    def test_learned_gait_grows_from_its_mean_pose_into_the_table(self):
+        # A table is a gait already at speed; from standing it starts with no
+        # swing and grows to the full table over TABLE_RAMP_S, in its own phase.
+        trot = sg.SquroTrot(BIOMIMETIC)
+        for p in self.learned(trot):
+            frames, ramp = p.frames, p.ramp
+            self.assertEqual(len(ramp), round(sg.TABLE_RAMP_S * 1000 / p.frame_ms))
+            mean = [sum(f[j] for f in frames) / len(frames) for j in range(8)]
+            for a, b in zip(ramp[0], mean):
+                self.assertAlmostEqual(a, b)
+            swing = [max(abs(a - m) for a, m in zip(pose, mean)) /
+                     max(abs(a - m) for a, m in zip(frames[k % len(frames)], mean))
+                     for k, pose in enumerate(ramp)]
+            self.assertTrue(all(b >= a - 1e-9 for a, b in zip(swing, swing[1:])), p.key)
+            last = ramp[-1]
+            following = frames[len(ramp) % len(frames)]
+            self.assertLess(max(abs(a - b) for a, b in zip(last, following)),
+                            max(abs(a - b) for a, b in zip(frames[0], frames[1])) + 1.0, p.key)
 
     def test_from_a_learned_gait_backward_passes_through_standing(self):
         clock = Clock()
@@ -502,7 +524,7 @@ class LearnedGaitTests(unittest.TestCase):
             trot.start_movement('f')
             trot.tick()
             clock.now += p.ease_ms / 1000 + 0.006
-            self.assertEqual(trot.tick(), (p.frames[1], 0), start)
+            self.assertEqual(trot.tick(), (p.ramp[1], 0), start)
             trot.stop()
 
     def test_learned_gait_send_rate_can_be_lowered(self):
@@ -523,7 +545,7 @@ class LearnedGaitTests(unittest.TestCase):
                     sent.append((clock.now, step[0]))
         self.assertIn(len(sent), (9, 10))
         self.assertTrue(all(b[0] - a[0] >= 0.020 - 1e-9 for a, b in zip(sent, sent[1:])))
-        self.assertEqual(sent[0][1], p.frames[1])          # still picked by the clock
+        self.assertEqual(sent[0][1], p.ramp[1])            # still picked by the clock
 
 
 class LearnedSteeringTests(unittest.TestCase):
@@ -564,20 +586,20 @@ class LearnedSteeringTests(unittest.TestCase):
         curve = trot.sources[key]['fl']
         self.assertTrue(trot.start_movement('fl_0.75'))        # Q, and the joystick's diagonals
         self.assertIs(trot.active, curve)
-        self.assertEqual(trot.tick(), (curve.frames[0], curve.ease_ms))
+        self.assertEqual(trot.tick(), (curve.ramp[0], curve.ease_ms))
         clock.now += curve.ease_ms / 1000 + 0.006
-        self.assertEqual(trot.tick(), (curve.frames[1], 0))   # streamed like any learned gait
+        self.assertEqual(trot.tick(), (curve.ramp[1], 0))     # streamed like any learned gait
         self.assertTrue(trot.start_movement('f'))              # W while curving
         clock.now += 0.001
         self.assertEqual(trot.tick(), (trot.home, curve.ease_ms))
         clock.now += curve.ease_ms / 1000
-        self.assertEqual(trot.tick(), (trot.profile.frames[0], trot.profile.ease_ms))
+        self.assertEqual(trot.tick(), (trot.profile.ramp[0], trot.profile.ease_ms))
         self.assertTrue(trot.start_movement('r'))              # D: the spin table, after standing
         clock.now += trot.profile.ease_ms / 1000 + 0.001
         self.assertEqual(trot.tick(), (trot.home, trot.profile.ease_ms))
         clock.now += trot.profile.ease_ms / 1000
         spin = trot.sources[key]['r']
-        self.assertEqual(trot.tick(), (spin.frames[0], spin.ease_ms))
+        self.assertEqual(trot.tick(), (spin.ramp[0], spin.ease_ms))
 
     def test_other_gaits_keep_going_straight_on_q(self):
         trot = sg.SquroTrot(BIOMIMETIC)
@@ -666,8 +688,8 @@ class GuiTests(Home):
         moves = [c for c in link.calls if c[0] == 'move']
         streamed = [c for c in moves if c[2] == 0]
         self.assertGreater(len(streamed), 10, 'no learned gait frames were sent')
-        self.assertTrue(all(c[1] in quiet.frames for c in streamed))
-        self.assertIn((quiet.frames[0], quiet.ease_ms), [(c[1], c[2]) for c in moves])  # eased in
+        self.assertTrue(all(c[1] in quiet.ramp or c[1] in quiet.frames for c in streamed))
+        self.assertIn((quiet.ramp[0], quiet.ease_ms), [(c[1], c[2]) for c in moves])    # eased in
         self.assertEqual((moves[-1][1], moves[-1][2]),
                          (sg.standing_positions(BIOMIMETIC), quiet.ease_ms))      # eased back
         self.assertNotIn(sg.SLOW.frame_ms, [c[2] for c in moves])

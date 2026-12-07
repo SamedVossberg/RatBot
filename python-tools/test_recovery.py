@@ -8,9 +8,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'ratbot'))
+import espnow
 import recovery as rc
 import robot_view as rv
 import squro_gait as sg
@@ -99,6 +101,29 @@ class SequenceTests(unittest.TestCase):
         for positions, _ in ease:
             for leg, solver in enumerate(BIOMIMETIC.leg_solvers()):
                 self.assertFalse(near_change_point(solver, *positions[leg * 2: leg * 2 + 2]))
+
+    def test_every_command_fits_in_one_controller_packet(self):
+        # The ease's computed angles once went out as str() (123.38719999999999),
+        # 128 characters a command: the controller split them, and the robot read
+        # the tail as goals for FL/FR, throwing FR shoulder 134 deg.
+        with patch('serial.Serial') as port:
+            link = espnow.q8_espnow('mock')
+            link.turn_offsets = [-2, 2, -2, 2, -2, 2, -2, 2]
+            clock = [0.0]
+            robot = FakeRobot(list(RESTING))
+            follow = robot.move_all
+            robot.move_all = lambda p, ms, record: link.move_all(p, ms, record) and follow(p, ms, record)
+            sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
+            sequence.get_up(TABLE)
+            self.drive(sequence, robot, clock, TABLE.duration_s + 10.0)
+            commands = [c[0][0].decode() for c in port.return_value.write.call_args_list]
+        self.assertEqual(sequence.stage, 'standing', sequence.error)
+        self.assertEqual(len(commands), len(robot.moves))
+        self.assertLessEqual(max(len(c) - 1 for c in commands), espnow.MAX_COMMAND_CHARS)
+        for command, (positions, _) in zip(commands, robot.moves):
+            sent = [float(v) for v in command.split(',')[:8]]
+            for got, want, turns in zip(sent, positions, link.turn_offsets):
+                self.assertAlmostEqual(got, want + 360 * turns, delta=0.006)
 
     def test_get_up_also_starts_from_standing_and_after_a_failure(self):
         clock = [0.0]

@@ -71,6 +71,14 @@ whichever gait is selected, except the learned steering (see
   commands a second. If walking stutters or lags, set `TABLE_SEND_MS` in
   `ratbot/squro_gait.py` to 10 or 20 (100 or 50 Hz). Training held each
   target for 20 ms, so 50 Hz is still what the policy saw.
+- **Starting.** A table is one cycle of a gait already at speed. Played at
+  full swing from standing, its feet sweep back at up to 0.6 m/s under a body
+  at rest, and the robot lurches for its first second. So every learned gait
+  eases to the cycle's mean pose, then grows from no swing to the full table
+  over `TABLE_RAMP_S` (0.8 s), in the cycle's own phase. On the full MuJoCo
+  model the 0.30 to 0.60 m/s gaits' first half second turned the body at up to
+  460 deg/s without this, against 60 to 80 deg/s while walking; with it they
+  start no rougher than they walk.
 - **Check the fast gaits first.** When you select a 0.30 m/s or faster gait,
   the GUI warns that the front and hind legs come closer than the trots allow.
   The training model has no collision geometry on the pushrods and cranks, so

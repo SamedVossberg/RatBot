@@ -192,6 +192,15 @@ TABLE_P_GAIN = 400
 # so if the link lags, raise this to 10 or 20: training held each target for
 # 20 ms, so 50 Hz is still what the policy saw.
 TABLE_SEND_MS = 0.0
+# Seconds over which a learned gait grows from standing to its full swing
+# (TableProfile.ramp). A table is one cycle of a gait already at speed: played
+# at full swing from standing, its stance feet sweep back at up to 0.6 m/s
+# under a body at rest, and the robot pitches and rolls for the first 3 to 5
+# strides. On the full MuJoCo model (gait_sim) that start turned the body at up
+# to 4 times its rate while walking, and once tipped the 0.60 m/s gait over;
+# grown over 0.6 to 1.0 s it starts no rougher than it walks, at either servo
+# stiffness.
+TABLE_RAMP_S = 0.8
 
 
 class TableProfile:
@@ -204,6 +213,11 @@ class TableProfile:
     clock picks the frame: a slow GUI loop or a lost packet skips a frame
     instead of slowing the gait. Training held each target for 20 ms, so a
     skipped 5 ms frame stays well inside what the policy saw.
+
+    ``ramp`` is how the gait starts (TABLE_RAMP_S): the cycle in its own phase,
+    each joint swinging about its mean over the cycle, from not at all to its
+    full swing. ``ramp[0]`` is that mean pose, where the ease from standing
+    ends; after the ramp the clock carries on into the table itself.
     """
 
     def __init__(self, filename, vx, title, ease_ms=500, directory=GAIT_DIR):
@@ -224,6 +238,20 @@ class TableProfile:
         self.speed = 1000.0 * gait['full_model']['vx']      # mm/s, open loop on the full model
         self.stride = round(self.speed * self.cycle_s, 1)   # mm the body travels per cycle
         self.warnings = []                                  # filled by build_table
+        self.ramp = ramp_in(self.frames, self.frame_ms) if self.frames else []
+
+
+def ramp_in(frames, frame_ms):
+    """TableProfile.ramp: TABLE_RAMP_S of the cycle, every joint's swing about
+    its mean grown on a smoothstep from nothing to the full table."""
+    count = max(1, round(TABLE_RAMP_S * 1000.0 / frame_ms))
+    mean = [sum(frame[j] for frame in frames) / len(frames) for j in range(len(frames[0]))]
+    ramp = []
+    for k in range(count):
+        s = k / count
+        share = s * s * (3.0 - 2.0 * s)
+        ramp.append([m + share * (a - m) for m, a in zip(mean, frames[k % len(frames)])])
+    return ramp
 
 
 def foot_path(stance, sign, profile=SLOW):
@@ -392,9 +420,10 @@ def table_margins(design, poses):
 def build_table(design, profile):
     """{'f': frames} for a learned gait; raises ValueError if unsafe.
 
-    Every frame, and every step of the ease from the standing pose to the
-    first frame, must keep each leg on its own inverse-kinematics branch (which
-    also refuses a table whose joint order or signs differ from the GUI's),
+    Every frame, every frame of the ramp into the gait, and every step of the
+    ease from the standing pose to the ramp, must keep each leg on its own
+    inverse-kinematics branch (which also refuses a table whose joint order or
+    signs differ from the GUI's),
     clear of the change points, and with the elbows and knees clear of the
     floor. The front-hind gap and the fold only warn (profile.warnings): the
     training model has no collision geometry on the pushrods and cranks, so it
@@ -408,8 +437,9 @@ def build_table(design, profile):
         raise ValueError(f'{profile.title}: every frame needs 8 joint angles')
     solvers = design.leg_solvers()
     home = standing_positions(design)
-    ease = [[h + (f - h) * k / 10 for h, f in zip(home, frames[0])] for k in range(1, 10)]
-    for what, poses in (('a frame', frames), ('the ease from standing', ease)):
+    ease = [[h + (f - h) * k / 10 for h, f in zip(home, profile.ramp[0])] for k in range(1, 10)]
+    for what, poses in (('a frame', frames), ('the ramp into the gait', profile.ramp),
+                        ('the ease from standing', ease)):
         for pose in poses:
             for leg, solver in enumerate(solvers):
                 q1, q2 = pose[leg * 2: leg * 2 + 2]
@@ -602,6 +632,8 @@ class SquroTrot:
         if self._easing:
             self._easing = False
             self._next = now + source.ease_ms / 1000.0
+            if isinstance(source, TableProfile):
+                return source.ramp[0], source.ease_ms
             return self.trajectories[key][self.direction][self.frame], source.ease_ms
         if self.pending and (self.direction, self.pending) not in self.switches[key]:
             # Another gait plays the new direction: ease to standing, then
@@ -613,13 +645,16 @@ class SquroTrot:
             return list(self.home), source.ease_ms
         frames = self.trajectories[key][self.direction]
         if isinstance(source, TableProfile):
-            # Paced by the clock from the end of the ease, where frame 0 is
-            # reached; sent with move time 0, as the policy was trained.
-            index = int((now - self._next) * 1000.0 / source.frame_ms) % len(frames)
-            if index == self.frame or now - self._sent < TABLE_SEND_MS / 1000.0:
+            # Paced by the clock from the end of the ease, where the ramp
+            # starts; sent with move time 0, as the policy was trained. For a
+            # table, frame counts frames since the ease, ramp first.
+            count = int((now - self._next) * 1000.0 / source.frame_ms)
+            if count == self.frame or now - self._sent < TABLE_SEND_MS / 1000.0:
                 return None
-            self.frame, self._sent = index, now
-            return frames[index], 0
+            self.frame, self._sent = count, now
+            if count < len(source.ramp):
+                return source.ramp[count], 0
+            return frames[count % len(frames)], 0
         if self.pending and self.frame in self.switches[key][self.direction, self.pending]:
             self.direction, self.pending = self.pending, None
             frames = self.trajectories[key][self.direction]

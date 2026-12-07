@@ -28,6 +28,11 @@ STATUSES = {
     9: 'aborted', 10: 'sweep timed out',
     11: 'torque-off could not be confirmed on every servo',
 }
+
+# The controller forwards a command as one ESP-NOW packet of at most 99
+# characters (ratbot_controller CharMessage.data). A longer command is split in
+# two, and the robot reads the second piece as goals for the first joints.
+MAX_COMMAND_CHARS = 99
 PROBE_STATUS_OK = 0
 PROBE_RESTORE_FAILED = 11
 
@@ -202,8 +207,11 @@ class q8_espnow:
         try:
             joints_pos = [p + 360 * k for p, k in zip(joints_pos, self.turn_offsets)]
             # If record is true, the 9th element is set to value 2. Else 0.
-            cmd = ",".join(map(str, joints_pos)) + f",{record*2}," + f"{dur}," + f"{int(self.torque_on)};" 
-            # print(cmd)
+            # Two decimals (a servo tick is 0.088 deg): str() of a computed angle
+            # such as 123.38719999999999 would push the command past one packet.
+            cmd = ",".join(f"{p:.2f}" for p in joints_pos) + f",{record*2}," + f"{dur}," + f"{int(self.torque_on)};"
+            if len(cmd) - 1 > MAX_COMMAND_CHARS:
+                return False
             self.serialHandler.write(cmd.encode())
         except:
             return False

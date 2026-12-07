@@ -56,7 +56,7 @@ class ListenerTests(unittest.TestCase):
         self.assertTrue(link.move_all(pose, 40, False))
         self.assertEqual(heard, [(pose, 40)])                 # before the whole-turn offsets
         sent = link.serialHandler.write.call_args[0][0].decode()
-        self.assertTrue(sent.startswith('360.0,1.0,'))
+        self.assertTrue(sent.startswith('360.00,1.00,'))
         link.serialHandler.write.side_effect = OSError
         self.assertFalse(link.move_all(pose, 40, False))
         self.assertEqual(len(heard), 1)                       # nothing went out, nothing heard

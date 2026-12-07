@@ -1,4 +1,5 @@
 """Hardware-free checks for the SQuRo stand-up and lie-down."""
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -193,9 +194,9 @@ class SequenceTests(unittest.TestCase):
 
         class Weak(FakeRobot):
             def move_all(self, positions, duration, record):
-                kept = self.angles[3]                                # FR shoulder cannot lift
+                kept = self.angles[2]                                # FR elbow cannot turn
                 sent = super().move_all(positions, duration, record)
-                self.angles[3] = kept
+                self.angles[2] = kept
                 return sent
 
         robot = Weak(list(RESTING))
@@ -206,7 +207,25 @@ class SequenceTests(unittest.TestCase):
         self.assertFalse(sequence.active)                            # no trot from here
         self.assertIn('did not reach its standing pose', sequence.error)
         self.assertEqual(sequence.diagnosis.category, 'torque')
-        self.assertIn('FR shoulder (ID 14)', sequence.diagnosis.detail)
+        self.assertIn('FR elbow (ID 13)', sequence.diagnosis.detail)
+
+    def test_joints_sagging_under_the_body_still_stand(self):
+        # P-only servos settle short of a loaded goal: the robot measured a
+        # front shoulder 20 deg short (299 mA) standing. That is not a failure.
+        clock = [0.0]
+
+        class Sagging(FakeRobot):
+            def move_all(self, positions, duration, record):
+                sent = super().move_all(positions, duration, record)
+                for joint, sag in ((1, 20.0), (3, 20.0), (4, 15.0)):    # front shoulders, BL elbow
+                    self.angles[joint] += math.copysign(sag, RESTING[joint] - positions[joint])
+                return sent
+
+        robot = Sagging(list(RESTING))
+        sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
+        sequence.toggle()
+        self.drive(sequence, robot, clock)
+        self.assertEqual(sequence.stage, 'standing', sequence.error)
 
     def test_a_latched_overload_is_named_before_torque_comes_on(self):
         clock = [0.0]
