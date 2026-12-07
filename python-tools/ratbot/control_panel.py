@@ -152,7 +152,7 @@ class ControlPanel:
             # test trot, the head, and nothing single-model.
             rows = [(keys(('forward',)), 'Walk (selected gait)'), (keys(('backward',)), 'Walk backward'),
                     (keys(('left', 'right')), 'Turn on the spot'),
-                    (keys(('forward_left', 'forward_right')), 'Curve (learned steering)'), head_row]
+                    (keys(('forward_left', 'forward_right')), 'Curve left / right'), head_row]
             actions = [('stand', 'Stand up / lie down'), ('get_up', 'Get up after a fall'),
                        ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
