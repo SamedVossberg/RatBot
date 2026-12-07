@@ -692,6 +692,42 @@ class GuiTests(Home):
                          (sg.standing_positions(BIOMIMETIC), sg.REVERSE.ease_ms))      # eased back
         self.assertNotIn(0, [c[2] for c in moves])                 # no learned frames
 
+    def test_q_e_and_a_d_stream_the_turning_tables_and_the_panel_names_them(self):
+        # Q sends 'fl_0.75'; the panel drew the walking state and crashed on it.
+        trot = sg.SquroTrot(BIOMIMETIC)
+        for direction, own in (('fl_0.75', 'fl'), ('fr_0.75', 'fr'), ('l', 'l'), ('r', 'r')):
+            with self.subTest(direction=direction):
+                link = FakeLink(RESTING, SQURO_WALLS)
+                held = lambda name, n: name == 'move' and 700 <= n <= 900
+                self.run_gui(link, 950, held, script={12: key(pygame.K_t)}, direction=direction)
+                table = trot.sources[trot.profile.key][own]
+                moves = [c for c in link.calls if c[0] == 'move']
+                streamed = [c for c in moves if c[2] == 0]
+                self.assertGreater(len(streamed), 10, 'no turning frames were sent')
+                self.assertTrue(all(c[1] in table.frames for c in streamed))
+                self.assertEqual((moves[-1][1], moves[-1][2]),
+                                 (sg.standing_positions(BIOMIMETIC), table.ease_ms))   # eased back
+
+    def test_the_turning_frames_keep_their_pace_while_the_window_redraws_slowly(self):
+        # A slow display's flip held the loop 30 ms; the spin needs a frame
+        # every 5 ms, so its frames come from their own thread.
+        import itertools, threading, time
+        link = FakeLink(RESTING, SQURO_WALLS)
+        sent, move_all = [], link.move_all
+        def timed(positions, duration=0, record=True):
+            if duration == 0:
+                sent.append(time.monotonic())
+            return move_all(positions, duration, record)
+        link.move_all = timed
+        flips, slow = itertools.count(), threading.Event()
+        held = lambda name, n: name == 'move' and 700 <= n <= 760
+        with patch.object(pygame.display, 'flip', side_effect=lambda: next(flips) >= 690 and slow.wait(0.03)):
+            self.run_gui(link, 800, held, script={12: key(pygame.K_t)}, direction='l')
+        gaps = sorted(b - a for a, b in zip(sent, sent[1:]))
+        self.assertGreater(len(sent), 150, 'the turn was not streamed')
+        self.assertLess(gaps[len(gaps) // 2], 0.007)
+        self.assertLess(gaps[int(len(gaps) * 0.95)], 0.012)
+
     def test_head_arrows_stay_inside_the_limits(self):
         link = FakeLink(RESTING, SQURO_WALLS)
         held = lambda name, n: (1 if name == 'head' and 5 <= n <= 400 else 0)

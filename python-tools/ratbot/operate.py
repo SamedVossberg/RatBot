@@ -9,6 +9,7 @@ leg_detection.py), unless it is given with --legs.
 '''
 
 import time
+import threading
 import pygame
 import sys
 import argparse
@@ -229,6 +230,34 @@ def drain():
         log.debug("Data reading failed. Continuing...")
     return replies, lines
 
+# The trot's frames go out from their own thread, on time: the learned and
+# turning gaits need one every 5 ms, and a redraw of the window can block the
+# loop for 30 ms or more (a slow display's flip). With the frames sent from the
+# loop, the turn on the spot only twitched in place on the robot. The loop
+# holds loop_lock except while it sleeps and redraws, so the thread never
+# sends between the loop's own commands, nor while it changes the trot.
+loop_lock = threading.Lock()
+stop_streaming = threading.Event()
+
+def stream_trot():
+    while not stop_streaming.wait(0.001):
+        with loop_lock:
+            if trot is None or stand_up is None or not trot.walking:
+                continue
+            step = trot.tick()
+            if not step:
+                continue
+            if q8.move_all(step[0], step[1], False):
+                stand_up.set_commanded(step[0])
+            else:
+                q8.move_all(*trot.stop(), False)
+                log.error("Could not send a trot frame; stopped.")
+
+sys.setswitchinterval(0.001)        # the thread waits at most this long for Python
+loop_lock.acquire()
+streamer = threading.Thread(target=stream_trot, name='trot frames', daemon=True)
+streamer.start()
+
 startup = None
 if args.legs:
     begin_operation(design_for(args.legs))
@@ -240,7 +269,9 @@ else:
     log.info('Leg detection: lift the robot so the legs hang free, then press Enter.')
 
 while True:
+    loop_lock.release()
     clock.tick(SPEED)
+    loop_lock.acquire()
     events = pygame.event.get()
 
     if startup is not None and startup.active:
@@ -349,6 +380,7 @@ while True:
             log.error(str(error))
 
     # Clear screen and render logger messages
+    loop_lock.release()
     window.fill(eth.BACKGROUND)
     if stand_up is not None:
         display_pose = stand_up
@@ -358,6 +390,7 @@ while True:
                        head=head, trot=trot)
     Q8Logger.render_pygame_messages()  # Draw logger on top
     pygame.display.flip()
+    loop_lock.acquire()
     view = control_panel.robot_view
     if view is not None and view.error and not view_problem_logged:
         log.warning(f"3D model view stopped ({view.error}); showing the schematic.")
@@ -414,14 +447,8 @@ while True:
                 movement = True
             else:
                 direction = input_handler.get_movement_direction()
-                if direction and trot.start_movement(direction):
-                    step = trot.tick()
-                    if step:
-                        if q8.move_all(step[0], step[1], False):
-                            stand_up.set_commanded(step[0])
-                        else:
-                            q8.move_all(*trot.stop(), False)
-                            log.error("Could not send a trot frame; stopped.")
+                if direction:
+                    trot.start_movement(direction)      # stream_trot sends its frames
         elif switch_pressed and trot is not None:
             if trot.switch_gait():
                 gait = trot.profile
@@ -545,6 +572,9 @@ while True:
             log.info(f"Battery: {int(raw_data[0])}%")
             request = "none"
 
+stop_streaming.set()
+loop_lock.release()
+streamer.join()
 if startup is not None and startup.stage == 'detecting':
     q8.abort_probe()
 q8.disable_torque()

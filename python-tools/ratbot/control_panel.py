@@ -11,9 +11,11 @@ from startup_panel import StartupPanel, diagnosis_body
 WINDOW_SIZE = (1280, 800)
 # Where the picture (gait illustration or the 3D model) sits in the window.
 PICTURE = pygame.Rect((440, 158), PREVIEW_SIZE)
-DIRECTION_NAMES = {'f': 'forward', 'b': 'backward', 'l': 'turning left', 'r': 'turning right'}
+DIRECTION_NAMES = {'f': 'forward', 'b': 'backward', 'l': 'turning left', 'r': 'turning right',
+                   'fl': 'curving left', 'fr': 'curving right'}
 # Over the 3D view while walking; forward names the gait G selected.
-WALKING_TITLES = {'b': 'Walking backward', 'l': 'Turning left', 'r': 'Turning right'}
+WALKING_TITLES = {'b': 'Walking backward', 'l': 'Turning left', 'r': 'Turning right',
+                  'fl': 'Curving left', 'fr': 'Curving right'}
 STAGE_TITLES = {'released': 'Legs released', 'measuring': 'Reading the joints',
                 'capping': 'Setting servo output', 'rising': 'Standing up', 'standing': 'Standing',
                 'lowering': 'Lying down', 'crouched': 'Crouched', 'checking': 'Checking the joints'}

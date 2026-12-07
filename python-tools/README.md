@@ -65,9 +65,10 @@ spot and **Q**/**E** curve (see
 - **No feedback.** They play open loop and need no IMU or servo readings.
   Their heading can drift.
 - **How frames are sent.** Each gait is one cycle of joint frames at 200 Hz,
-  sent with move time 0 (no servo profile) as in training. Frames are picked
-  by the clock, so a slow GUI loop or a lost ESP-NOW packet skips a frame
-  instead of slowing the gait. The controller dongle forwards at most 250
+  sent with move time 0 (no servo profile) as in training. A thread of their
+  own sends them (`stream_trot` in `ratbot/operate.py`), so redrawing the
+  window does not hold them back. Frames are picked by the clock, so a late or
+  lost frame (ESP-NOW) is skipped instead of slowing the gait. The controller dongle forwards at most 250
   commands a second. If walking stutters or lags, set `TABLE_SEND_MS` in
   `ratbot/squro_gait.py` to 10 or 20 (100 or 50 Hz). Training held each
   target for 20 ms, so 50 Hz is still what the policy saw.
