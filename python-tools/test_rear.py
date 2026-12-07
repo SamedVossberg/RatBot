@@ -62,7 +62,9 @@ class SequenceTests(unittest.TestCase):
 
         start = len(robot.moves)
         self.assertTrue(sequence.rear(TABLE))
-        _drive(sequence, robot, clock, len(UP) * TABLE.frame_ms / 1000 + 5.0)   # held well past the table
+        _drive(sequence, robot, clock, len(UP) * TABLE.frame_ms / 1000 + 0.1)
+        self.assertEqual(sequence.stage, 'recovering')               # the hold settles before the read-back
+        _drive(sequence, robot, clock, 5.0)                          # held well past the table
         self.assertEqual(sequence.stage, 'reared', sequence.error)
         self.assertEqual([p for p, ms in robot.moves[start:] if ms == 0], UP)
         self.assertFalse(sequence.toggle())                          # T does nothing while reared

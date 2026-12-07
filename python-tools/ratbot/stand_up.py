@@ -327,7 +327,10 @@ class StandUp:
         frames = self._frames
         index = int((now - self._t0) * 1000.0 / self._table.frame_ms)
         if index >= len(frames) and self._end == 'reared':
-            # Holding the last frame: read the servos back, as after every motion.
+            # Holding the last frame: read the servos back once the body has
+            # settled on the hind feet, as after every motion.
+            if now - self._t0 < len(frames) * self._table.frame_ms / 1000.0 + SETTLE_S:
+                return None
             self._table = None
             self._after_check, self.stage = 'reared', 'checking'
             self.robot.request_telemetry()
