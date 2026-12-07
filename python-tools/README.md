@@ -45,23 +45,23 @@ robot on its feet and press **T** to stand up, **T** again to crouch. See
 
 ### Learned gaits (biomimetic legs)
 
-While the robot stands, **G** steps through ten gaits, and only while it is
+While the robot stands, **G** steps through eight gaits, and only while it is
 not walking: the slow and fast trots, then six gaits learned in simulation
-(reinforcement learning, MuJoCo model of this robot), quietest first, then
-the two speeds of the [learned steering](#learned-steering-curves-and-turning-biomimetic-legs).
-Hold **W** to walk, and release it to ease back to standing. **S** walks
-backward and **A**/**D** turn on the spot with the backward and turning trot
-whichever gait is selected, except the learned steering (see
-[Walking backward and turning](#walking-backward-and-turning-biomimetic-legs)).
+(reinforcement learning, MuJoCo model of this robot), quietest first.
+Hold **W** to walk, and release it to ease back to standing. Whichever gait is
+selected, **S** walks backward with the backward trot (see
+[Walking backward](#walking-backward-biomimetic-legs)), **A**/**D** turn on the
+spot and **Q**/**E** curve (see
+[Turning and curves](#turning-and-curves-biomimetic-legs)).
 
 | Gait | Speed in simulation | |
 |---|---|---|
 | learned quiet trot, 0.10 / 0.15 / 0.20 m/s | 105 / 162 / 216 mm/s | softest landings, all margins of the trots kept |
 | learned trot, 0.30 / 0.40 / 0.60 m/s | 309 / 410 / 598 mm/s | front and hind legs come within 11 to 13 mm (the trots keep 18) |
 
-- **Forward.** The tables walk straight ahead. **S**, **A** and **D** play the
-  backward and turning trot instead; from walking forward the robot eases to
-  standing and then into the new direction.
+- **Forward.** The tables walk straight ahead. **S**, **A**, **D**, **Q** and
+  **E** play gaits of their own instead; from walking forward the robot eases
+  to standing and then into the new direction.
 - **No feedback.** They play open loop and need no IMU or servo readings.
   Their heading can drift.
 - **How frames are sent.** Each gait is one cycle of joint frames at 200 Hz,
@@ -86,18 +86,16 @@ into the gait, must keep each leg on its own kinematic branch, clear of the
 change points and with elbows and knees clear of the floor. A gait that fails
 is left out, and the log says why.
 
-### Walking backward and turning (biomimetic legs)
+### Walking backward (biomimetic legs)
 
-**S** walks backward and **A**/**D** turn on the spot with one trot, whichever
-gait **G** selected: 34 mm stride lifted 20 mm, a 0.36 s cycle, at the
-standing height and stride centres, so starting it does not slide the feet.
-The legs only move fore and aft, so the robot cannot step sideways: **A** and
-**D** turn it in place, which slides the stance feet sideways. Backing up and
-turning both need a quick, springy trot on this robot. The slow trot does
-neither, and the learned gaits only walk forward (played backwards, their
-tables drift sideways or fall). Changing between backward and the two turns
-while walking hands over where the feet meet; changing to or from forward
-passes through the standing pose.
+**S** walks backward with one trot, whichever gait **G** selected: 34 mm
+stride lifted 20 mm, a 0.36 s cycle, at the standing height and stride
+centres, so starting it does not slide the feet. Backing up needs a quick,
+springy trot on this robot. The slow trot hardly backs up, and the learned
+gaits only walk forward (played backwards, their tables drift sideways or
+fall). Changing to or from forward passes through the standing pose. If the
+turning tables are missing or fail their checks, this trot also turns on
+**A**/**D** (10 to 25 deg/s), and **Q**/**E** walk straight ahead.
 
 On the full MuJoCo model, over servo stiffness ×1, ×1.5 and ×2 and foot
 friction 0.4 to 1.2 (worst / median / best):
@@ -118,56 +116,67 @@ venv/bin/python ratbot/gait_sim.py                     # every gait, every direc
 venv/bin/python ratbot/gait_sim.py --kp 2 --friction 0.4
 ```
 
-### Learned steering: curves and turning (biomimetic legs)
+### Turning and curves (biomimetic legs)
 
-The last two gaits **G** reaches, "learned steering trot" at 0.10 and
-0.20 m/s, come from one policy that was trained to steer. With one selected:
+Whichever gait **G** selected, **A**/**D** turn on the spot and **Q**/**E**
+curve left / right (the joystick's diagonals curve too). Each is one cycle of
+joint frames, sent like the learned gaits (200 Hz, move time 0). Changing
+between them, or to **W** or **S**, passes through the standing pose (about
+1 s).
 
-| Key | Plays |
-|---|---|
-| **W** | forward at the gait's speed |
-| **Q** / **E** | a curve to the left / right at that speed, 0.5 rad/s commanded |
-| **A** / **D** | turning on the spot, 0.5 rad/s commanded |
-| **S** | the backward and turning trot |
+The legs only move fore and aft, so turning always slides stance feet sideways,
+and on this long robot the servos must push the feet hard to do it. How hard
+they push is set by the servo stiffness (Position P Gain 400, written by the
+firmware), and turning depends on it more than on anything else. The old
+turn (the backward trot) managed 10 to 25 deg/s at the measured stiffness and
+3 to 16 deg/s with servos 20 % softer, which is why the robot hardly turned.
+The new tables were found by a cross-entropy search over open-loop gaits on
+the full MuJoCo model (`gait_sim.py`): stride and phase of each leg, cycle,
+stance share, lift, height and reach. Each candidate was scored by its slowest
+turn over servo stiffness ×0.8 to ×1.5 and foot friction 0.6 to 1.2.
 
-Changing between them while walking passes through the standing pose (about
-1 s). The tables do not hand over mid-stride: at the same point of the cycle
-two of them differ by 10 to 20 deg. With every other gait **Q** and **E** walk
-straight ahead, as before.
+- **Spin.** A fast tank turn: one side steps back while the other steps
+  forward, 36 to 49 mm strides lifted 25 mm, 16 frames (80 ms) a cycle.
+- **Curve.** A quick trot whose inner hind leg steps back (44 mm) while the
+  other three step forward (27 to 56 mm), so the hind end swings out:
+  30 frames (150 ms) a cycle.
 
-On the full MuJoCo model, through the GUI's own sequence (`gait_sim.py`), over
-foot friction 0.4 to 1.2:
+On the full model, over foot friction 0.4 to 1.2, both directions (they are
+mirror images); nothing fell in the 80 runs:
 
-| | servo stiffness ×1 (measured) | ×1.5 | ×2 |
-|---|---|---|---|
-| forward, 0.10 / 0.20 m/s | 110–147 / 218–299 mm/s over all three, never fell | | |
-| turning on the spot | 16–39 deg/s | 37–54 deg/s | 24–54 deg/s, fell 3 times in 8 |
-| curve, 0.10 m/s | 18–95 mm/s, 16–41 deg/s | −14–60 mm/s, 38–57 deg/s | −28–41 mm/s, 40–71 deg/s |
-| curve, 0.20 m/s | 81–176 mm/s, 17–32 deg/s | −55–36 mm/s, 46–69 deg/s | fell 7 times in 8 |
+| | stiffness ×0.8 | ×1 (measured) | ×1.5 | ×2 |
+|---|---|---|---|---|
+| **A**/**D** spin | 36–52 deg/s | 61–86 deg/s | 109–163 deg/s | 142–223 deg/s |
+| old turn (backward trot) | 3–16 deg/s | 10–25 deg/s | | |
+| **Q**/**E** curve, turn rate | 37–45 deg/s | 61–73 deg/s | 84–114 deg/s | 64–134 deg/s |
+| **Q**/**E** curve, speed along the path | 97–118 mm/s | 170–199 mm/s | 274–339 mm/s | 276–397 mm/s |
 
-The backward and turning trot turns at 10 to 43 deg/s and never fell there.
-So at the measured stiffness the learned steering turns and curves on every
-floor tried. If the servos turn out stiffer, the curves turn on the spot more
-than they move, and at twice the stiffness the faster curve and some spins
-fall (**F** gets the robot up).
-Commanding 1 rad/s turned twice as fast but fell in 14 of the 48 runs, all
-with stiffer servos, so the GUI plays 0.5 rad/s.
+At the measured stiffness the curve's radius is about 16 cm. The spin turns
+about a point 2 to 5 cm from the body's centre at ×0.8 and ×1. With stiffer
+servos (×1.5) it starts to walk in small circles, about 7 cm across.
+`gait_sim.py` now reports a curve's speed along its path, in the body's own
+heading; before, it measured from the starting heading, which on a strong curve
+shows forward speed as sideways drift.
 
-- **Check it hanging first.** The curves, the spins and forward at 0.20 m/s
-  bring front and hind legs within 12 to 17 mm (the trots keep 18), and the
-  0.20 m/s curve folds a knee or elbow to 39 deg; the GUI warns when the gait
-  is selected. Forward at 0.10 m/s keeps every margin of the trots.
-- **Rails.** The full model's 5 V rail current stays under 0.6 A for 99 % of
-  every table.
-- **Open loop.** Like the other learned gaits, no IMU: the turn rate depends
-  on the floor, and the heading drifts.
+- **Check it hanging first.** The tables bring front and hind legs within
+  12 mm (the trots keep 18); the GUI says so in the log at startup. The
+  model has no collision geometry on the pushrods and cranks.
+- **Rails.** At ×1 the spin draws about 1.7 A and the curve up to 1.5 A on a
+  5 V rail (99th percentile of the full model's estimate). Both are more than
+  the 1.2 A estimated for four servos, which has not been measured. If servos
+  drop torque (Input Voltage Error), press **X**.
+- **Stiffer servos turn faster.** At P800 (×2) the same spin turns at 142 to
+  223 deg/s in the model, at about 4 A per rail. The firmware writes P400 with
+  every profile change (`q8Dynamixel::setProfile`), so that needs a firmware
+  change and a check of the rails first.
+- **Open loop.** No IMU: the turn rate depends on the floor, and the heading
+  drifts.
 
-The tables are `ratbot/gaits/ratbot_steer_wz+0.0.json`, `wz+0.5` and `wz-0.5`
-(forward, left, right), exported by `robot/rl/tools/ratbot_gait.py` from run
-`2026-12-04_21-00-21_steer_diff_blind`, model_2999 (README of `robot/rl`,
-Differential steering). `STEERING`, `STEER_CURVE` and `STEER_SPIN` in
-`ratbot/squro_gait.py` pick the speeds and turn rates; each speed loads only
-if all of its tables pass the same checks as the learned gaits.
+The tables are `ratbot/gaits/ratbot_turn_left.json` and `ratbot_turn_right.json`
+(spin at vx 0.0, curve at `CURVE_VX`; `TURN_FILE` in `ratbot/squro_gait.py`).
+Each also records the search's genome. They load only if every frame passes
+the learned gaits' checks. The search and export are `robot/rl/tools/turn_search.py`
+and `turn_export.py` (README of `robot/rl`).
 
 ### Getting up after a fall (biomimetic legs)
 

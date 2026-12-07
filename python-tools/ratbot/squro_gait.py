@@ -46,11 +46,10 @@ any of these refuses to load and says why.
 
 G selects the forward gait: the slow and fast trots, then the learned gaits
 (LEARNED, TableProfile), tables of joint frames exported from the
-reinforcement-learning training, quietest first and fastest last, then the
-learned steering (STEERING): tables of one policy that also curve (Q, E) and
-turn on the spot (A, D). Walking backward (S), and turning on the spot with
-every other gait, play a trot of their own, REVERSE (also named TURN),
-whichever gait is selected. The legs only move fore and aft,
+reinforcement-learning training, quietest first and fastest last. Whichever
+gait is selected, walking backward (S) plays a trot of its own, REVERSE, and
+turning on the spot (A, D) and curving (Q, E) play tables of their own
+(TURN_FILE). The legs only move fore and aft,
 so turning slides the stance feet sideways and takes a quick, springy gait,
 and so does walking backward on this robot. On the full MuJoCo model
 (gait_sim.py) the slow trot hardly walks backward (-1 to 10 mm/s) and does not
@@ -58,7 +57,8 @@ turn (0 to 2 deg/s), the fast trot's backward speed falls to 35 mm/s on some
 floors and servo stiffnesses, and the learned gaits only walk forward (their
 tables replayed backwards drift sideways or fall). REVERSE was picked from 185
 safe trots simulated on that model, by its worst result over servo stiffness
-and foot friction; see its comment.
+and foot friction, and the turning tables by a search on that model; see their
+comments.
 
 A change of direction while walking is handed over where the two directions'
 trajectories meet (direction_switches) when one trot plays both, never as a
@@ -153,11 +153,23 @@ PROFILES = (SLOW, FAST)
 REVERSE = GaitProfile('REVERSE', 'backward and turning trot', stride=34.0, lift=20.0, swing=8,
                       stance=10, frame_ms=20, ease_ms=500, reach_front=STAND_REACH_FRONT,
                       reach_hind=STAND_REACH_HIND, depth=STAND_DEPTH)
-# One trot plays backward and both turns, so walking hands over between them
-# where the feet meet, without stopping.
+# Turning on the spot when the turning tables do not load: REVERSE plays both
+# turns too, handing over between them and backward where the feet meet.
 TURN = REVERSE
-# The trot that plays each direction other than forward.
 OTHER_DIRECTIONS = {'b': REVERSE, 'l': TURN, 'r': TURN}
+# Turning on the spot (A, D) and curving (Q, E), whichever gait is selected:
+# one cycle of joint frames each, at 200 Hz, played like the learned gaits.
+# Found by a cross-entropy search over open-loop gaits on the full MuJoCo model
+# (gait_sim.py): signed stride, phase per leg, cycle, stance share, lift,
+# height and reach, scored by the slowest turn over servo stiffness x0.8 to
+# x1.5 and foot friction 0.6 to 1.2. Turning is limited by how stiff the servos
+# are: over friction 0.4 to 1.2 the spin turns at 61 to 86 deg/s at x1
+# (REVERSE: 10 to 25) and 36 to 52 at x0.8 (REVERSE: 3 to 16), and the curve
+# at 61 to 73 deg/s on a radius of about 16 cm at x1. See the python-tools
+# README.
+# Each file holds a side's spin (vx 0.0) and curve (CURVE_VX).
+TURN_FILE = 'ratbot_turn_{}.json'
+CURVE_VX = 0.2
 
 # Learned gaits, played after the two trots: (file in gaits/, command speed in
 # m/s, title). The tables come from robot/rl/tools/ratbot_gait.py; the quiet
@@ -171,17 +183,6 @@ LEARNED = (
     ('ratbot_gait_run9_7999.json', 0.40, 'learned trot'),
     ('ratbot_gait_run9_7999.json', 0.60, 'learned trot'),
 )
-# Learned steering, played after the learned gaits: one policy (robot/rl,
-# RAT_STEER_REF: a learned residual on a differential stride) exported per
-# turn rate, a file per rate. Each speed walks forward on W, curves on Q / E at
-# STEER_CURVE rad/s, turns on the spot on A / D at STEER_SPIN rad/s, and walks
-# backward on S with REVERSE; changing between them passes through the
-# standing pose. Not 0.30 m/s: its curves fold a knee or elbow to 26 deg. See the
-# python-tools README.
-STEERING = (0.10, 0.20)
-STEER_FILE = 'ratbot_steer_wz{:+.1f}.json'
-STEER_CURVE = 0.5
-STEER_SPIN = 0.5
 # Next to this file, or in the executable's bundle (ratbot_build.spec).
 GAIT_DIR = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), 'gaits')
 # The servo gain the tables were trained for; q8Dynamixel::setProfile writes
@@ -475,14 +476,15 @@ class SquroTrot:
 
     ``profile`` is the gait G selected; it plays forward. ``sources[key]``
     names the gait that plays each direction of it (``others``, by default
-    REVERSE and TURN, overridden and extended by a profile's own ``others``,
-    as the learned steering's tables), and ``active`` the one playing now.
+    REVERSE and the turning tables), and ``active`` the one playing now.
     """
 
     def __init__(self, design, clock=None, profiles=None, others=None):
-        """``profiles`` defaults to the two trots plus every learned gait and
-        learned steering speed that loads; one that does not is left out, with
-        the reason in ``refused``. An unsafe trot still raises ValueError."""
+        """``profiles`` defaults to the two trots plus every learned gait that
+        loads; one that does not is left out, with the reason in ``refused``,
+        and so are the turning tables (TURN plays A and D instead, and Q and E
+        walk straight ahead). An unsafe trot still raises ValueError.
+        ``turn_warnings``: what the turning tables break of the trots' margins."""
         self.design = design
         self.refused = []
         if profiles is None:
@@ -492,19 +494,18 @@ class SquroTrot:
                     profiles.append(TableProfile(filename, vx, title))
                 except (OSError, ValueError, KeyError) as error:
                     self.refused.append(f'{title} {vx:.2f} m/s: {error}')
-            for vx in STEERING:
-                try:
-                    p = TableProfile(STEER_FILE.format(0.0), vx, 'learned steering trot')
-                    p.others = {
-                        'b': REVERSE,
-                        'l': TableProfile(STEER_FILE.format(STEER_SPIN), 0.0, 'learned turn left'),
-                        'r': TableProfile(STEER_FILE.format(-STEER_SPIN), 0.0, 'learned turn right'),
-                        'fl': TableProfile(STEER_FILE.format(STEER_CURVE), vx, 'learned curve left'),
-                        'fr': TableProfile(STEER_FILE.format(-STEER_CURVE), vx, 'learned curve right')}
-                    profiles.append(p)
-                except (OSError, ValueError, KeyError) as error:
-                    self.refused.append(f'learned steering trot {vx:.2f} m/s: {error}')
-        others = OTHER_DIRECTIONS if others is None else others
+        if others is None:
+            try:
+                others = dict(OTHER_DIRECTIONS)
+                for side in ('left', 'right'):
+                    others[side[0]] = TableProfile(TURN_FILE.format(side), 0.0, f'turn {side}')
+                    others['f' + side[0]] = TableProfile(TURN_FILE.format(side), CURVE_VX, f'curve {side}')
+                    build_table(design, others[side[0]])
+                    build_table(design, others['f' + side[0]])
+            except (OSError, ValueError, KeyError) as error:
+                self.refused.append(f'turning tables: {error}')
+                others = OTHER_DIRECTIONS
+        self.turn_warnings = sorted({w for p in others.values() for w in getattr(p, 'warnings', ())})
         built, meets = {}, {}
 
         def trot(p):
@@ -514,24 +515,22 @@ class SquroTrot:
             return built[p.key]
 
         for p in others.values():
-            trot(p)
+            if not isinstance(p, TableProfile):
+                trot(p)
         self.profiles, self.trajectories, self.sources, self.switches = [], {}, {}, {}
         for p in profiles:
-            sources = dict(others, **getattr(p, 'others', {}), f=p)
-            try:
-                tables = {d: build_table(design, s)['f'] for d, s in sources.items()
-                          if isinstance(s, TableProfile)}
-            except ValueError as error:
-                self.refused.append(str(error))
-                continue
-            if tables:
-                p.warnings = table_warnings(design, [f for frames in tables.values() for f in frames])
+            sources = dict(others, f=p)
+            if isinstance(p, TableProfile):
+                try:
+                    build_table(design, p)
+                except ValueError as error:
+                    self.refused.append(str(error))
+                    continue
             self.sources[p.key] = sources
-            self.trajectories[p.key] = {d: tables[d] if d in tables else trot(s)[d]
+            self.trajectories[p.key] = {d: s.frames if isinstance(s, TableProfile) else trot(s)[d]
                                         for d, s in sources.items()}
             # Directions one trot plays hand over where they meet; the others
-            # pass through the standing pose (tick). So do the learned
-            # steering's tables: at the same phase two differ by 10 to 20 deg.
+            # pass through the standing pose (tick).
             self.switches[p.key] = {(a, b): meets[sources[a].key][a, b]
                                     for a in sources for b in sources
                                     if a != b and sources[a] is sources[b]}

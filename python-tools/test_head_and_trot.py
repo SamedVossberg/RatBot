@@ -253,7 +253,12 @@ class TrotTests(unittest.TestCase):
                             clock.now += 1.0
                             self.assertEqual(trot.tick(), (frames[new][0], after.ease_ms))
                             clock.now += 1.0
-                            self.assertEqual(trot.tick(), (frames[new][1], after.frame_ms))
+                            if isinstance(after, sg.TableProfile):  # the turning tables: the clock picks the frame
+                                positions, ms = trot.tick()
+                                self.assertIn(positions, frames[new])
+                                self.assertEqual(ms, 0)
+                            else:
+                                self.assertEqual(trot.tick(), (frames[new][1], after.frame_ms))
                         self.assertIsNone(trot.pending)
                         trot.stop()
             trot.switch_gait()
@@ -319,7 +324,7 @@ class TrotTests(unittest.TestCase):
         clock = Clock()
         trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
         self.assertEqual(trot.current_gait, 'TROT')
-        self.assertTrue(trot.start_movement('fl'))        # diagonal falls back to forward
+        self.assertTrue(trot.start_movement('f'))
         self.assertEqual(trot.direction, 'f')
         self.assertFalse(trot.switch_gait())               # not while walking
         positions, ms = trot.tick()
@@ -343,15 +348,14 @@ class TrotTests(unittest.TestCase):
         self.assertEqual(ms, sg.FAST.frame_ms)
         self.assertFalse(trot.start_movement('x'))
 
-    def test_every_gait_walks_backward_and_turns_with_their_own_trots(self):
-        # The learned steering turns with its own tables (LearnedSteeringTests).
+    def test_every_gait_walks_backward_with_its_own_trot(self):
+        # Turning plays tables of its own (TurningTests).
         clock = Clock()
         trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
         self.assertGreater(len(trot.profiles), 2)
         for _ in trot.profiles:
             key = trot.profile.key
-            steers = hasattr(trot.profile, 'others')
-            for direction, own in (('b', sg.REVERSE),) + ((('l', sg.TURN), ('r', sg.TURN)) * (not steers)):
+            for direction, own in (('b', sg.REVERSE),):
                 self.assertIs(trot.sources[key][direction], own)
                 frames = sg.build_trot(BIOMIMETIC, own)[direction]
                 self.assertEqual(trot.trajectories[key][direction], frames)
@@ -404,13 +408,13 @@ class LearnedGaitTests(unittest.TestCase):
         trot = sg.SquroTrot(BIOMIMETIC)
         self.assertEqual(trot.refused, [])
         self.assertEqual([p.key for p in trot.profiles[:2]], ['TROT', 'TROT_FAST'])
-        self.assertEqual(len(self.learned(trot)), len(sg.LEARNED) + len(sg.STEERING))
-        learned = self.learned(trot)[:len(sg.LEARNED)]       # the learned steering follows
+        self.assertEqual(len(self.learned(trot)), len(sg.LEARNED))
+        learned = self.learned(trot)
         speeds = [p.speed for p in learned]
         self.assertEqual(speeds, sorted(speeds))
         self.assertGreater(speeds[-1], 4 * sg.FAST.speed)
         for p in learned:
-            self.assertEqual(set(trot.trajectories[p.key]), set(sg.DIRECTIONS))
+            self.assertEqual(set(trot.trajectories[p.key]), set(sg.DIRECTIONS) | {'fl', 'fr'})
             self.assertEqual(trot.trajectories[p.key]['f'], p.frames)
             m = sg.table_margins(BIOMIMETIC, trot.trajectories[p.key]['f'])
             self.assertGreaterEqual(m['change'], sg.CHANGE_POINT_MARGIN, p.key)
@@ -424,8 +428,8 @@ class LearnedGaitTests(unittest.TestCase):
         # A table's stance is the training model's zero pose: it must be the
         # GUI's mounting pose, servo for servo.
         mount = BIOMIMETIC.mount_positions()
-        steering = {sg.STEER_FILE.format(wz) for wz in (0.0, sg.STEER_CURVE, -sg.STEER_CURVE, sg.STEER_SPIN, -sg.STEER_SPIN)}
-        for filename in {f for f, _, _ in sg.LEARNED} | steering:
+        turning = {sg.TURN_FILE.format(side) for side in ('left', 'right')}
+        for filename in {f for f, _, _ in sg.LEARNED} | turning:
             stance = json.loads((Path(sg.GAIT_DIR) / filename).read_text())['stance']
             for a, b in zip(stance, mount):
                 self.assertAlmostEqual(a, b, delta=0.1, msg=filename)
@@ -435,8 +439,7 @@ class LearnedGaitTests(unittest.TestCase):
         swapped.frames = [[frame[i ^ 1] for i in range(8)] for frame in swapped.frames]
         with self.assertRaises(ValueError):
             sg.build_table(BIOMIMETIC, swapped)
-        with patch.object(sg, 'LEARNED', sg.LEARNED[:1] + (('missing.json', 0.1, 'missing gait'),)), \
-                patch.object(sg, 'STEERING', ()):
+        with patch.object(sg, 'LEARNED', sg.LEARNED[:1] + (('missing.json', 0.1, 'missing gait'),)):
             trot = sg.SquroTrot(BIOMIMETIC)
         self.assertEqual([p.key for p in trot.profiles][:2], ['TROT', 'TROT_FAST'])
         self.assertEqual(len(self.learned(trot)), 1)
@@ -449,7 +452,7 @@ class LearnedGaitTests(unittest.TestCase):
         while not isinstance(trot.profile, sg.TableProfile):
             self.assertTrue(trot.switch_gait())
         p = trot.profile
-        self.assertTrue(trot.start_movement('fl'))         # a diagonal falls back to forward
+        self.assertTrue(trot.start_movement('f'))
         self.assertEqual(trot.tick(), (p.frames[0], p.ease_ms))
         self.assertIsNone(trot.tick())                     # waits out the ease
         clock.now += p.ease_ms / 1000
@@ -526,62 +529,62 @@ class LearnedGaitTests(unittest.TestCase):
         self.assertEqual(sent[0][1], p.frames[1])          # still picked by the clock
 
 
-class LearnedSteeringTests(unittest.TestCase):
-    def steering(self, clock=None):
-        trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
-        while not hasattr(trot.profile, 'others'):
-            self.assertTrue(trot.switch_gait())
-        return trot
+# On the full model over friction 0.4 to 1.2 the spin turns at 36 deg/s or more
+# and the curve at 37 deg/s and 97 mm/s or more, at stiffness x0.8 and x1.
+MIN_TURN = {'l': 30.0, 'r': 30.0, 'fl': 30.0, 'fr': 30.0}   # deg/s
+MIN_CURVE_VX = 80.0                                         # mm/s along the path
+MAX_SPIN_DRIFT = 30.0                                       # mm/s
 
-    def test_each_speed_curves_and_turns_with_tables_of_one_policy(self):
+
+class TurningTests(unittest.TestCase):
+    def test_every_gait_turns_and_curves_with_the_turning_tables(self):
         trot = sg.SquroTrot(BIOMIMETIC)
-        steering = trot.profiles[-len(sg.STEERING):]
-        self.assertEqual([p.title for p in steering], ['learned steering trot'] * len(sg.STEERING))
-        for p, vx in zip(steering, sg.STEERING):
+        self.assertEqual(trot.refused, [])
+        for p in trot.profiles:
             sources = trot.sources[p.key]
             self.assertEqual(set(sources), set(sg.DIRECTIONS) | {'fl', 'fr'})
-            self.assertIs(sources['b'], sg.REVERSE)
-            for direction, filename, speed in (('f', sg.STEER_FILE.format(0.0), vx),
-                                               ('fl', sg.STEER_FILE.format(sg.STEER_CURVE), vx),
-                                               ('fr', sg.STEER_FILE.format(-sg.STEER_CURVE), vx),
-                                               ('l', sg.STEER_FILE.format(sg.STEER_SPIN), 0.0),
-                                               ('r', sg.STEER_FILE.format(-sg.STEER_SPIN), 0.0)):
-                table = sg.TableProfile(filename, speed, 'x')
+            for direction, side, vx in (('l', 'left', 0.0), ('r', 'right', 0.0),
+                                        ('fl', 'left', sg.CURVE_VX), ('fr', 'right', sg.CURVE_VX)):
+                table = sg.TableProfile(sg.TURN_FILE.format(side), vx, 'x')
+                self.assertIsInstance(sources[direction], sg.TableProfile)
                 self.assertEqual(trot.trajectories[p.key][direction], table.frames, direction)
                 m = sg.table_margins(BIOMIMETIC, table.frames)
                 self.assertGreaterEqual(m['change'], sg.CHANGE_POINT_MARGIN, direction)
                 self.assertGreaterEqual(m['clearance'], sg.MIN_CLEARANCE, direction)
-            # Warned once for the worst of its tables, as the fast learned gaits.
-            self.assertTrue(any('hanging' in w for w in p.warnings))
-            self.assertEqual(len(p.warnings), len(set(w.split()[0] for w in p.warnings)))
             # No two tables hand over mid-cycle: changing passes through standing.
             self.assertFalse(any(isinstance(sources[a], sg.TableProfile) for a, _ in trot.switches[p.key]))
+        # The legs come closer than the trots allow: said once, at startup.
+        self.assertTrue(any('hanging' in w for w in trot.turn_warnings))
 
     def test_q_curves_and_a_change_passes_through_standing(self):
         clock = Clock()
-        trot = self.steering(clock)
-        key = trot.profile.key
+        trot = sg.SquroTrot(BIOMIMETIC, clock=clock)
+        key = trot.profile.key                                 # the slow trot
         curve = trot.sources[key]['fl']
         self.assertTrue(trot.start_movement('fl_0.75'))        # Q, and the joystick's diagonals
         self.assertIs(trot.active, curve)
         self.assertEqual(trot.tick(), (curve.frames[0], curve.ease_ms))
         clock.now += curve.ease_ms / 1000 + 0.006
-        self.assertEqual(trot.tick(), (curve.frames[1], 0))   # streamed like any learned gait
+        self.assertEqual(trot.tick(), (curve.frames[1], 0))   # streamed like a learned gait
         self.assertTrue(trot.start_movement('f'))              # W while curving
         clock.now += 0.001
         self.assertEqual(trot.tick(), (trot.home, curve.ease_ms))
         clock.now += curve.ease_ms / 1000
-        self.assertEqual(trot.tick(), (trot.profile.frames[0], trot.profile.ease_ms))
+        self.assertEqual(trot.tick(), (trot.trajectories[key]['f'][0], sg.SLOW.ease_ms))
         self.assertTrue(trot.start_movement('r'))              # D: the spin table, after standing
-        clock.now += trot.profile.ease_ms / 1000 + 0.001
-        self.assertEqual(trot.tick(), (trot.home, trot.profile.ease_ms))
-        clock.now += trot.profile.ease_ms / 1000
+        clock.now += sg.SLOW.ease_ms / 1000 + 0.001
+        self.assertEqual(trot.tick(), (trot.home, sg.SLOW.ease_ms))
+        clock.now += sg.SLOW.ease_ms / 1000
         spin = trot.sources[key]['r']
         self.assertEqual(trot.tick(), (spin.frames[0], spin.ease_ms))
 
-    def test_other_gaits_keep_going_straight_on_q(self):
-        trot = sg.SquroTrot(BIOMIMETIC)
-        for _ in range(len(trot.profiles) - len(sg.STEERING)):
+    def test_without_the_tables_the_trot_turns_and_q_walks_straight(self):
+        with patch.object(sg, 'TURN_FILE', 'missing_{}.json'):
+            trot = sg.SquroTrot(BIOMIMETIC)
+        self.assertEqual(len(trot.refused), 1)
+        self.assertIn('turning tables', trot.refused[0])
+        for p in trot.profiles:
+            self.assertIs(trot.sources[p.key]['l'], sg.TURN)
             self.assertTrue(trot.start_movement('fl_0.75'))
             self.assertEqual(trot.direction, 'f')
             trot.stop()
@@ -589,20 +592,22 @@ class LearnedSteeringTests(unittest.TestCase):
 
 
 @unittest.skipUnless(__import__('robot_view').available(), 'mujoco or the model files are not installed')
-class SimulatedSteeringTests(unittest.TestCase):
-    """The learned steering on the full MuJoCo model, at the measured servo stiffness."""
+class SimulatedTurningTests(unittest.TestCase):
+    """A/D and Q/E on the full MuJoCo model, at the measured servo stiffness and 20 % softer."""
 
     def test_turns_and_curves_both_ways(self):
         import gait_sim
         trot = sg.SquroTrot(BIOMIMETIC)
-        for p in trot.profiles[-len(sg.STEERING):]:
+        for kp in (1.0, 0.8):
             for direction, sign in (('l', 1), ('r', -1), ('fl', 1), ('fr', -1)):
-                with self.subTest(p.key, direction=direction):
-                    result = gait_sim.walk(trot, p.key, direction, seconds=3.0)
+                with self.subTest(kp=kp, direction=direction):
+                    result = gait_sim.walk(trot, trot.profile.key, direction, seconds=3.0, kp_scale=kp)
                     self.assertFalse(result['fell'])
-                    self.assertGreater(sign * result['wz'], 15.0)
+                    self.assertGreater(sign * result['wz'], MIN_TURN[direction], result)
                     if len(direction) == 2:
-                        self.assertGreater(result['vx'], 30.0)          # curving, not spinning
+                        self.assertGreater(result['vx'], MIN_CURVE_VX, result)    # curving, not spinning
+                    else:
+                        self.assertLess(abs(result['vx']), MAX_SPIN_DRIFT, result)
 
 
 class GuiTests(Home):

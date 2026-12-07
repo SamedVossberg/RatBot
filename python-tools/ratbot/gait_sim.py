@@ -98,7 +98,8 @@ class GaitSim:
 
 def walk(trot, key, direction, seconds=5.0, friction=None, kp_scale=1.0):
     """Stand, then walk one gait one way as the GUI would; the body's average
-    speed: {'vx', 'vy' mm/s in the starting heading, 'wz' deg/s, 'fell'}."""
+    speed: {'vx', 'vy' mm/s along its own heading as it turns, 'wz' deg/s,
+    'fell'}. On a curve vx is the speed along the path."""
     sim = GaitSim(trot.design, friction, kp_scale)
     sim.move_all(trot.home, 800)
     sim.run_until(SETTLE_S)
@@ -110,6 +111,8 @@ def walk(trot, key, direction, seconds=5.0, friction=None, kp_scale=1.0):
     sim.run_until(sim.data.time + trot.active.ease_ms / 1000.0)
     start = sim.heading()                    # measured from where the ease ends
     turned, last, end = 0.0, start[2], sim.data.time + seconds
+    forward = sideways = 0.0
+    x0, y0 = start[0], start[1]
     while sim.data.time < end:
         step = trot.tick()
         if step:
@@ -118,14 +121,13 @@ def walk(trot, key, direction, seconds=5.0, friction=None, kp_scale=1.0):
         if not sim.upright():
             trot.stop()
             return {'vx': 0.0, 'vy': 0.0, 'wz': 0.0, 'fell': True}
-        yaw = sim.heading()[2]
+        x, y, yaw = sim.heading()
         turned += math.atan2(math.sin(yaw - last), math.cos(yaw - last))
-        last = yaw
+        forward += (x - x0) * math.cos(yaw) + (y - y0) * math.sin(yaw)
+        sideways += -(x - x0) * math.sin(yaw) + (y - y0) * math.cos(yaw)
+        last, x0, y0 = yaw, x, y
     trot.stop()
-    x, y, _ = sim.heading()
-    dx, dy, heading = x - start[0], y - start[1], start[2]
-    return {'vx': (dx * math.cos(heading) + dy * math.sin(heading)) / seconds,
-            'vy': (-dx * math.sin(heading) + dy * math.cos(heading)) / seconds,
+    return {'vx': forward / seconds, 'vy': sideways / seconds,
             'wz': math.degrees(turned) / seconds, 'fell': False}
 
 

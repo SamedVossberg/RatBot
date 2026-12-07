@@ -135,6 +135,8 @@ def load_design(design, remember=True):
             trot = SquroTrot(design)
             for reason in trot.refused:
                 log.warning(f"Learned gait left out: {reason}")
+            for warning in trot.turn_warnings:
+                log.warning(f"Turning (A/D, Q/E): {warning}.")
         except ValueError as error:
             log.error(f"Trot disabled: {error}")
         try:
