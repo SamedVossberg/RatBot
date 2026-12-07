@@ -224,6 +224,67 @@ disabled with a warning in the log. The motion was found by a search on the
 full model (`robot/rl/tools/recovery_table.py`). The learned stand-up policy
 in `robot/rl` is not used: it needs an IMU, and its motion crosses the legs.
 
+### Jumping (biomimetic legs)
+
+Press **J** or **K** while standing (after **T**, not while walking). Both are
+level jumps, chosen for the body's and the feet's height and the time in the
+air, less the body's tilt. They differ in the servo gain they were made for:
+
+- **J** (`ratbot/gaits/ratbot_jump_level.json`) plays at Position P gain 400,
+  the gain every other motion uses. It works with the current firmware.
+- **K** (`ratbot/gaits/ratbot_jump_level_p800.json`) plays at P gain 800, the
+  gain the firmware's own Q8 jump uses, and jumps about twice as high. It needs
+  the robot firmware from this branch (special command 12, below).
+
+Each plays like the get-up: the legs ease from standing to the table's first
+pose (the CAD stance), the 2 s table plays (200 Hz, move time 0), and the robot
+rises to the standing pose again. For **K** the GUI first sets P gain 800 and
+moves nothing until every leg servo has confirmed it. After the last frame it
+sets 400 and waits for the confirmation again before the rise. A failure also
+sets 400, and the firmware goes back to 400 by itself whenever torque goes off
+(**Esc**, a lost link) and on **X**. A robot that does not answer the gain
+command (older firmware) does not jump; the log says to flash the firmware.
+
+Simulation results, not yet tried on the robot:
+
+| | J (P 400) | K (P 800) |
+|---|---|---|
+| Landed, 144 full-model conditions | 95.8 % | 100 % |
+| Body rise above takeoff, mean | 21 mm | 37 mm |
+| Feet off the floor, mean | 52 mm | 60 mm |
+| Time in the air, mean | 121 ms | 154 ms |
+| Body tilt, mean / largest | 4.8° / 7° | 7.4° / 11° |
+| GUI sequence on `gait_sim.py`, stiffness ×1 / ×0.8: air time | 125 / 117 ms | 220 / 207 ms |
+
+The 144 conditions vary servo stiffness (×0.8 to ×1.5), stall torque (×0.75 to
+×1), foot friction (0.4 to 1.2), command latency (5 or 15 ms) and body mass
+(×1 or ×1.15). Every miss of **J** is at stiffness ×0.8: the softer front legs
+give on landing and a lower front leg touches the floor.
+
+Before the first jumps:
+
+- **Power.** Each jump draws up to 6 to 7 A per 5 V servo rail in the current
+  model, above 1.2 A for 70 ms (**J**) or 144 ms (**K**). The rails' real limit
+  has not been measured. A rail that sags below 3.5 V makes the servos drop
+  torque mid-jump (Input Voltage Error; **X** recovers it).
+- Hang the robot and play the jump in the air first. Then try **J** before **K**
+  on a hard floor, and catch the robot by hand the first few times.
+- Keep hands clear: the legs push hard and fast.
+
+**Firmware.** `firmware/ratbot_robot` takes special command 12: the first field
+is the P gain for the leg servos (IDs 11-18), clamped to 400 to 800. The robot
+answers with tag 61004, the gain it now holds, and a bit mask of the servos that
+confirmed it. Every later profile change writes that gain too. It builds with
+the espressif32 6.x platform (Arduino core 2); the newest platform (Arduino core
+3) fails on the ESP-NOW receive callback, in code the gain command does not touch.
+
+Both tables keep the trots' leg limits like the get-up; one that breaks a limit
+does not load, and its key is then disabled with a warning in the log. They were
+made on the full MuJoCo model in `robot/rl` (`Rat-Jump-Ref-Flat`,
+`tools/jump_search.py`, `tools/jump_table.py`): **J** is a searched open-loop
+table, **K** a policy trained on top of one. `test_jump.py` checks the gain
+handshake, both keys and both jumps on `gait_sim.py`.
+
 ### 3D model view (biomimetic legs)
 
 With biomimetic legs fitted, the picture is the robot's MuJoCo model, the one

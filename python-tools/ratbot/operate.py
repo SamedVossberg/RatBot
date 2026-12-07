@@ -22,13 +22,14 @@ from input_handler import InputHandler, detect_and_init_joystick
 from sitting_pose import SittingPose
 from rearing_pose import RearingPose
 from control_panel import ControlPanel, WINDOW_SIZE
+from control_config import KEYBOARD_MAPPING
 import eth_theme as eth
 from leg_calibration import LegCalibration, CONFIRM, FAILED, HOLD, PICK
 from leg_designs import LEG_DESIGNS, design_for
 from leg_detection import LegDetector, head_limits, save_last_design
 from head_control import HeadControl
-from squro_gait import SquroTrot
-from recovery import REAR_FILE, RecoveryTable
+from squro_gait import TABLE_P_GAIN, SquroTrot
+from recovery import HIGH_JUMP_FILE, HIGH_JUMP_P_GAIN, JUMP_FILE, REAR_FILE, RecoveryTable
 from stand_up import StandUp, FULL_PWM, model_angles
 import robot_view
 from startup_flow import StartupFlow
@@ -36,6 +37,10 @@ from startup_flow import StartupFlow
 # Pygame config
 SPEED = 200
 res = 0.2
+
+# Jumps on the per-leg legs: key action -> (table file, P gains it may play at, title).
+JUMPS = {'jump': (JUMP_FILE, (TABLE_P_GAIN,), 'Jump'),
+         'high_jump': (HIGH_JUMP_FILE, (HIGH_JUMP_P_GAIN,), 'High jump (P gain 800)')}
 
 # Actions that drive a gait or a single-model pose. They stay off for leg
 # designs whose hind legs follow their own model (see LegDesign.supports_gaits).
@@ -116,7 +121,7 @@ head = HeadControl(q8)
 def load_design(design, remember=True):
     """Make ``design`` the fitted one: solver, gaits, poses, pictures. No motion."""
     global fitted_design, leg, sitting_pose, rearing_pose, gait_manager, gait_names, pos_x, pos_y, stand_up, trot
-    global recovery, rearing
+    global recovery, rearing, jumps
     leg = design.solver()
     gait_names = list(design.gaits.keys())
     manager = GaitManager(leg, design.gaits)
@@ -131,6 +136,7 @@ def load_design(design, remember=True):
     stand_up = None if design.supports_gaits else StandUp(design, q8)
     trot = None
     recovery = rearing = None
+    jumps = {}
     if design.per_leg:
         try:
             trot = SquroTrot(design)
@@ -150,6 +156,12 @@ def load_design(design, remember=True):
                 raise ValueError(f'{REAR_FILE} has no hold frame')
         except (OSError, ValueError, KeyError) as error:
             log.warning(f"Rearing (U) disabled: {error}")
+        for action, (filename, gains, title) in JUMPS.items():
+            try:
+                jumps[action] = RecoveryTable(design, filename, p_gains=gains)
+            except (OSError, ValueError, KeyError) as error:
+                key = pygame.key.name(KEYBOARD_MAPPING['actions'][action]).upper()
+                log.warning(f"{title} ({key}) disabled: {error}")
     control_panel.set_design(design.key)
     calibration.fitted_key = design.key
     if remember:
@@ -325,7 +337,8 @@ while True:
         calibration_keys(events)
     elif input_handler.keyboard_action_pressed_once('change_legs', events):
         if (sitting_pose.blocks_movement() or rearing_pose.blocks_movement() or
-                (stand_up is not None and stand_up.stage in ('measuring', 'capping', 'rising', 'lowering'))):
+                (stand_up is not None and stand_up.stage in ('measuring', 'capping', 'gaining', 'rising',
+                                                              'recovering', 'lowering'))):
             log.info("Finish the current pose before changing legs.")
         else:
             gait_manager.stop()
@@ -341,6 +354,8 @@ while True:
     rear_pressed = input_handler.keyboard_action_pressed_once('rear', events)
     stand_pressed = input_handler.keyboard_action_pressed_once('stand', events)
     get_up_pressed = input_handler.keyboard_action_pressed_once('get_up', events)
+    jump_pressed = [a for a in JUMPS if input_handler.keyboard_action_pressed_once(a, events)]
+    jump_pressed = jump_pressed[0] if jump_pressed else None
     if stand_up is not None and sit_pressed:
         log.info(f"Sitting is not enabled for {fitted_design.title} legs yet.")
     rear_table_pressed = rear_pressed and stand_up is not None and not calibration.active
@@ -439,6 +454,18 @@ while True:
             elif stand_up.rear(rearing):
                 log.info(f"Coming down ({(len(rearing.frames) - rearing.hold) * rearing.frame_ms / 1000:.1f} s) "
                          f"onto all four feet.")
+        elif jump_pressed:
+            table, title = jumps.get(jump_pressed), JUMPS[jump_pressed][2]
+            if table is None:
+                log.info(f"{title} is not available: its table did not load (see the log).")
+            elif stand_up.stage == 'reared':
+                log.info("Press U to come down first.")
+            elif stand_up.stage != 'standing':
+                log.info("Stand up first (T), then jump.")
+            elif trot is not None and trot.walking:
+                log.info("Release the walking keys before jumping.")
+            elif stand_up.jump(table):
+                log.info(f"{title} ({table.duration_s:.1f} s): keep hands clear.")
         elif moving_input:
             if trot is None or stand_up.stage != 'standing':
                 if not movement:
@@ -463,7 +490,7 @@ while True:
             request = "battery"
             time.sleep(0.2)
         elif any(input_handler.is_action_pressed(action) for action in GAIT_ACTIONS
-                 if action != 'switch_gait'):
+                 if action not in ('switch_gait', 'jump')):
             if not movement:
                 log.info(f"That action is not enabled for {fitted_design.title} legs yet.")
             movement = True

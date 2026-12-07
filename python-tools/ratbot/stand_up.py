@@ -33,6 +33,14 @@ robot got up: the read-back only shows that every joint got where it was sent.
 U rears from standing (recovery.REAR_FILE): the legs ease from the pose they
 hold to the table's first frame, play it up to its hold frame and stay there,
 read back ('reared'). U again plays the rest, back to the standing pose.
+
+J and K jump from standing (recovery.JUMP_FILE, HIGH_JUMP_FILE): the legs ease to
+the table's first frame, it plays, and from its last frame, the CAD stance, the
+robot rises to the standing pose as after F. K's table was made for P gain 800:
+before anything moves every leg servo must confirm that gain (firmware special
+command 12), and after the last frame the default, 400, is set and confirmed
+again before the rise. A failure sets 400 as well, and the firmware itself goes
+back to 400 whenever torque goes off.
 """
 
 import math
@@ -41,7 +49,7 @@ from collections import deque
 
 from leg_detection import near_change_point
 from servo_health import Diagnosis, check, intermittent, no_answer
-from squro_gait import LEGS, STAND_DEPTH, STAND_REACH_FRONT, STAND_REACH_HIND, TABLE_SEND_MS
+from squro_gait import LEGS, STAND_DEPTH, STAND_REACH_FRONT, STAND_REACH_HIND, TABLE_P_GAIN, TABLE_SEND_MS
 
 FULL_PWM = 885             # Goal PWM, 100 % duty
 CROUCH_DEPTH = 34.0        # ground below the servo axes when crouched
@@ -168,6 +176,8 @@ class StandUp:
         self._t0 = 0.0
         self._frame = -1
         self._sent = -math.inf
+        self._gain = TABLE_P_GAIN      # servo P gain last asked of the robot
+        self._after_gain = None
 
     # --- control ---------------------------------------------------------
     def toggle(self):
@@ -212,6 +222,23 @@ class StandUp:
         self._table, self._frames, self._end = table, frames, end
         self._steps, self._then = deque(waypoints), 'recovering'
         self.stage, self.active, self._until = 'rising', False, self.clock()
+        return True
+
+    def jump(self, table):
+        """J/K: from standing, ease to ``table``'s first frame (recovery.RecoveryTable),
+        play it and rise to the standing pose again. A table made for another
+        P gain plays at that gain, confirmed by every leg servo first."""
+        if self.stage != 'standing':
+            return False
+        waypoints, error = plan_ease(self.design, self._commanded, table.frames[0])
+        if error:
+            return self._fail(error, Diagnosis('pose', error, 'Lie the robot down (T), stand it up, then jump.'))
+        self._table, self._frames, self._end, self._doing = table, table.frames, 'stand', 'Jumping'
+        self._steps, self._then, self.active = deque(waypoints), 'recovering', False
+        if table.p_gain != self._gain:
+            self._request_gain(table.p_gain, then='rising')
+        else:
+            self.stage, self._until = 'rising', self.clock()
         return True
 
     def hold(self, positions):
@@ -263,9 +290,20 @@ class StandUp:
                 self.active = True
                 return
             self._until = self.clock()
+        elif reply['kind'] == 'gain' and self.stage == 'gaining':
+            if reply['gain'] != self._gain or reply['confirmed'] != 0xFF:
+                missing = [11 + i for i in range(8) if not reply['confirmed'] & (1 << i)]
+                return self._fail(f'servo ID {_ids(missing)} did not confirm P gain {self._gain}' if missing
+                                  else f'the robot holds P gain {reply["gain"]}, not {self._gain}')
+            self.stage, self._until = self._after_gain, self.clock()
 
     def update(self):
         now = self.clock()
+        if self.stage == 'gaining' and now > self._deadline:
+            return self._fail(f'the robot did not confirm P gain {self._gain}', Diagnosis(
+                'communication', 'no reply to the P gain command',
+                'The high jump (K) needs the robot firmware from this branch (special command 12): '
+                'flash it, or check the link.'))
         if self.stage in ('measuring', 'capping', 'checking') and now > self._deadline:
             return self._fail('no reply from the robot', no_answer())
         if self._diagnosing and now > self._deadline:
@@ -331,6 +369,9 @@ class StandUp:
             if error:
                 return self._fail(error, Diagnosis('pose', error, 'Press F to try again.'))
             self._steps = deque(waypoints)
+            if self._gain != TABLE_P_GAIN:
+                self._request_gain(TABLE_P_GAIN, then='rising')     # back to the default before the rise
+                return None
             self.stage = 'rising'
             self._until = now
             return None
@@ -372,12 +413,23 @@ class StandUp:
         self._after_cap = then
         self._deadline = self.clock() + REPLY_TIMEOUT
 
+    def _request_gain(self, gain, then):
+        self.robot.set_p_gain(gain)
+        self._gain = gain
+        self.stage = 'gaining'
+        self._after_gain = then
+        self._deadline = self.clock() + REPLY_TIMEOUT
+
     def _fail(self, reason, diagnosis=None):
         """Stop. Without a diagnosis, read the servos back for one."""
         self.stage = 'failed'
         self.error = reason
         self._steps.clear()
         self._table = self._then = None
+        if self._gain != TABLE_P_GAIN:
+            # Unconfirmed: the firmware also goes back to the default when torque goes off.
+            self.robot.set_p_gain(TABLE_P_GAIN)
+            self._gain = TABLE_P_GAIN
         self._reports.append(f'Stand-up stopped: {reason}.')
         if diagnosis is None:
             self._diagnosing = True
@@ -400,9 +452,10 @@ class StandUp:
             'released': 'T: Stand up  |  F: Get up after a fall  |  Legs released  |  Esc: Exit',
             'measuring': 'Reading joint angles...',
             'capping': 'Setting servo output...',
+            'gaining': f'Setting servo P gain {self._gain}...  |  Esc: Exit and release torque',
             'rising': (f'{self._doing}...' if self._then else 'Standing up...') + '  |  Esc: Exit and release torque',
             'recovering': f'{self._doing}...  |  Esc: Exit and release torque',
-            'standing': 'T: Lie down  |  U: Rear  |  F: Get up after a fall  |  STANDING  |  Esc: Exit and release torque',
+            'standing': 'T: Lie down  |  U: Rear  |  J/K: Jump  |  F: Get up  |  STANDING  |  Esc: Exit and release torque',
             'reared': 'U: Come down  |  REARED - holding  |  Esc: Exit and release torque',
             'lowering': 'Lying down...  |  Esc: Exit and release torque',
             'crouched': 'T: Stand up  |  F: Get up  |  CROUCHED - holding  |  Esc: Exit and release torque',

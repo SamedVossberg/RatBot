@@ -36,6 +36,7 @@ constexpr float HEAD_LIMIT_DEG = 90.0f;   // hard clamp; the host keeps inside c
 constexpr uint16_t TAG_TELEMETRY = 61001;
 constexpr uint16_t TAG_PROBE = 61002;
 constexpr uint16_t TAG_CAP = 61003;
+constexpr uint16_t TAG_GAIN = 61004;   // reply to special command 12 (main.cpp)
 constexpr float TICKS_PER_DEG = 4096.0f / 360.0f;
 
 constexpr uint32_t CYCLE_MS = 20;

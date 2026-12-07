@@ -16,7 +16,8 @@ DEFAULT_JOINTLIST = [i + 11 for i in range(8)]
 TAG_TELEMETRY = 61001
 TAG_PROBE = 61002
 TAG_CAP = 61003
-TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP)
+TAG_GAIN = 61004
+TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP, TAG_GAIN)
 
 # Probe outcomes, matching firmware/ratbot_robot/include/legProbe.h.
 REASONS = {0: 'none', 1: 'contact', 2: 'overcurrent', 3: 'bound', 4: 'held'}
@@ -76,6 +77,8 @@ def decode_reply(values):
             })
         return {'kind': 'probe', 'status': values[1],
                 'status_text': STATUSES.get(values[1], 'unknown status'), 'joints': joints}
+    if values[0] == TAG_GAIN:
+        return {'kind': 'gain', 'gain': values[1], 'confirmed': values[2]}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:
@@ -165,6 +168,12 @@ class q8_espnow:
     def set_output_cap(self, pwm):
         """Goal PWM cap for normal motion on IDs 11-18, 885 = full (reply TAG_CAP)."""
         self.serialHandler.write(f"{int(pwm)},0,0,0,0,0,0,0,9,0,{int(self.torque_on)};".encode())
+        return True
+
+    def set_p_gain(self, gain):
+        """Position P gain on IDs 11-18, 400 to 800 (reply TAG_GAIN). Kept until
+        set again; torque off and X (recover) go back to 400."""
+        self.serialHandler.write(f"{int(gain)},0,0,0,0,0,0,0,12,0,{int(self.torque_on)};".encode())
         return True
 
     def set_turn_offsets(self, present_deg, model_deg):
