@@ -147,13 +147,13 @@ class ControlPanel:
         keys = lambda names: '/'.join(pygame.key.name(move[n]).upper() for n in names)
         head_row = ('LEFT/RIGHT', 'Turn head')
         if not walks:
-            # Gaits and the sit/rear/greet poses were built for a single leg
-            # model; legs whose hind pair differs get the per-leg stand-up and
-            # test trot, the head, and nothing single-model.
+            # Gaits and the sit/greet poses were built for a single leg model;
+            # legs whose hind pair differs get the per-leg stand-up, rearing (U)
+            # and test trot, the head, and nothing single-model.
             rows = [(keys(('forward',)), 'Walk (selected gait)'), (keys(('backward',)), 'Walk backward'),
                     (keys(('left', 'right')), 'Turn on the spot'),
                     (keys(('forward_left', 'forward_right')), 'Curve left / right'), head_row]
-            actions = [('stand', 'Stand up / lie down'), ('get_up', 'Get up after a fall'),
+            actions = [('stand', 'Stand up / lie down'), ('get_up', 'Get up after a fall'), ('rear', 'Rear up / lower'),
                        ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
                        ('swap_head', 'Swap head left/right'), ('change_legs', 'Change legs'),
@@ -192,10 +192,6 @@ class ControlPanel:
             pygame.draw.rect(panel, eth.CHIP, (20, y - 4, 115, 29), border_radius=5)
             self._text(panel, key, 20, color, (29, y + 2))
             self._text(panel, description, 23, color, (147, y + 1))
-        if not walks:
-            top = 109 + len(rows) * pitch + 12
-            self._text(panel, f'{design.title} legs: sitting and rearing', 20, eth.TEXT_MUTED, (24, top))
-            self._text(panel, 'are not enabled yet.', 20, eth.TEXT_MUTED, (24, top + 22))
         self._text(panel, 'Click this window to use keyboard controls.', 18, eth.TEXT_MUTED, (24, 537))
         return panel
 

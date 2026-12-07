@@ -145,6 +145,8 @@ def load_design(design, remember=True):
             log.warning(f"Getting up after a fall (F) disabled: {error}")
         try:
             rearing = RecoveryTable(design, REAR_FILE)
+            if rearing.hold is None:
+                raise ValueError(f'{REAR_FILE} has no hold frame')
         except (OSError, ValueError, KeyError) as error:
             log.warning(f"Rearing (U) disabled: {error}")
     control_panel.set_design(design.key)
@@ -376,12 +378,14 @@ while True:
         if stand_pressed:
             if trot is not None and trot.walking:
                 log.info("Release the walking keys before lying down.")
+            elif stand_up.stage == 'reared':
+                log.info("Press U to come down first.")
             elif stand_up.toggle():
                 log.info("Standing up..." if stand_up.stage == 'measuring' else "Lying down...")
         elif get_up_pressed:
             if recovery is None:
                 log.info("Getting up is not available: its table did not load (see the log).")
-            elif stand_up.stage not in ('released', 'crouched', 'failed', 'standing'):
+            elif stand_up.stage not in ('released', 'crouched', 'failed', 'standing', 'reared'):
                 log.info("Wait for the current motion to finish.")
             else:
                 if trot is not None and trot.walking:
@@ -391,13 +395,17 @@ while True:
         elif rear_table_pressed:
             if rearing is None:
                 log.info("Rearing is not available: its table did not load (see the log).")
-            elif stand_up.stage != 'standing':
+            elif stand_up.stage not in ('standing', 'reared'):
                 log.info("Stand up first (T), then press U to rear.")
-            else:
-                if trot is not None and trot.walking:
-                    trot.stop()
-                stand_up.get_up(rearing)
-                log.info(f"Rearing ({rearing.duration_s:.1f} s): up on the hind feet and tail, then back down.")
+            elif trot is not None and trot.walking:
+                log.info("Release the walking keys before rearing.")
+            elif stand_up.stage == 'standing':
+                if stand_up.rear(rearing):
+                    log.info(f"Rearing up ({(rearing.hold + 1) * rearing.frame_ms / 1000:.1f} s) onto the hind "
+                             f"feet and tail; press U again to come down.")
+            elif stand_up.rear(rearing):
+                log.info(f"Coming down ({(len(rearing.frames) - rearing.hold) * rearing.frame_ms / 1000:.1f} s) "
+                         f"onto all four feet.")
         elif moving_input:
             if trot is None or stand_up.stage != 'standing':
                 if not movement:
