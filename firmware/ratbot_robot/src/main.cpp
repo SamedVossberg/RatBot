@@ -277,6 +277,17 @@ void espnowRxTask(void* parameter) {
               break;
             }
 
+            case 12: {
+              // Leg servos' P gain. Reply: tag, gain now held, bit mask of servos that confirmed it.
+              uint16_t confirmed = q8.applyGain(q8.gainRequest());
+              memset(myMsg.data, 0, sizeof(myMsg.data));
+              myMsg.data[0] = LegProbe::TAG_GAIN;
+              myMsg.data[1] = q8.pGain();
+              myMsg.data[2] = confirmed;
+              esp_now_send(clientMac, (uint8_t*)&myMsg, sizeof(myMsg));
+              break;
+            }
+
             case 10: {
               // Head yaw; sent often while a key is held, so no reply.
               prober.moveHead(q8.headDeg(), q8.headMs());

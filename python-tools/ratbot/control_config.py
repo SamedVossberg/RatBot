@@ -31,6 +31,7 @@ KEYBOARD_MAPPING = {
         'battery': pygame.K_b,
         'switch_gait': pygame.K_g,
         'jump': pygame.K_j,
+        'high_jump': pygame.K_k,      # per-leg legs only: the jump made for P gain 800
         'reset': pygame.K_r,
         'exit': pygame.K_ESCAPE,
         'record': pygame.K_z,

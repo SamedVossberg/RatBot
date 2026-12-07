@@ -38,6 +38,14 @@ RECOVERY_FILE = 'ratbot_recovery.json'
 # 'hold'; U again plays the rest, back to standing (StandUp.rear). Same format and
 # limits; made on the full MuJoCo model (robot/rl, Rat-Rear-Flat, tools/rear_table.py).
 REAR_FILE = 'ratbot_rear.json'
+# Jumps (J, K): from standing, played once, then up to the standing pose again
+# (StandUp.jump). A level jump: the score paid the body's and the feet's rise and
+# the time in the air, less the body's tilt. Made on the full MuJoCo model
+# (robot/rl, Rat-Jump-Ref-Flat, tools/jump_table.py). K's jump was made for P
+# gain 800, which the firmware sets for it on request (special command 12).
+JUMP_FILE = 'ratbot_jump_level.json'
+HIGH_JUMP_FILE = 'ratbot_jump_level_p800.json'
+HIGH_JUMP_P_GAIN = 800
 
 
 def unsafe_reason(design, frames):
@@ -62,12 +70,15 @@ def unsafe_reason(design, frames):
 class RecoveryTable:
     """The get-up motion: frames of the 8 leg joints (GUI degrees), played once."""
 
-    def __init__(self, design, filename=RECOVERY_FILE, directory=GAIT_DIR):
+    def __init__(self, design, filename=RECOVERY_FILE, directory=GAIT_DIR, p_gains=(TABLE_P_GAIN,)):
+        """``p_gains``: the servo P gains this table may be played at; StandUp sets
+        any other than TABLE_P_GAIN before the table and restores it after."""
         with open(os.path.join(directory, filename)) as f:
             table = json.load(f)
-        if table.get('p_gain') != TABLE_P_GAIN:
+        if table.get('p_gain') not in p_gains:
             raise ValueError(f'{filename} was made for P gain {table.get("p_gain")}, '
-                             f'the firmware writes {TABLE_P_GAIN}')
+                             f'the firmware writes {" or ".join(str(g) for g in p_gains)}')
+        self.p_gain = table['p_gain']
         self.frames = [[float(a) for a in frame] for frame in table['frames']]
         if not self.frames or any(len(frame) != 8 for frame in self.frames):
             raise ValueError(f'{filename}: every frame needs 8 joint angles')
