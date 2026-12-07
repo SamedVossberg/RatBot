@@ -34,9 +34,9 @@ from squro_gait import (CHANGE_POINT_MARGIN, GAIT_DIR, LEGS, MIN_FOLD, MIN_LEG_G
                         table_margins)
 
 RECOVERY_FILE = 'ratbot_recovery.json'
-# Rearing (U): up on the hind feet and the tail, hold, back on all four feet, from
-# standing. Same format and limits, played the same way (StandUp.get_up); found
-# by RL on the full MuJoCo model (robot/rl, Rat-Rear-Flat, tools/rear_table.py).
+# Rearing (U): from standing up on the hind feet and the tail and held at frame
+# 'hold'; U again plays the rest, back to standing (StandUp.rear). Same format and
+# limits; made on the full MuJoCo model (robot/rl, Rat-Rear-Flat, tools/rear_table.py).
 REAR_FILE = 'ratbot_rear.json'
 
 
@@ -74,6 +74,9 @@ class RecoveryTable:
         reason = unsafe_reason(design, self.frames)
         if reason:
             raise ValueError(f'{filename}: {reason}')
+        self.hold = table.get('hold')        # rearing: the frame held between the two U presses
+        if self.hold is not None and not 0 <= self.hold < len(self.frames):
+            raise ValueError(f'{filename}: hold frame {self.hold} is not one of its {len(self.frames)} frames')
         self.frame_ms = 1000.0 / table['rate_hz']
         self.duration_s = len(self.frames) * self.frame_ms / 1000.0
         self.stood = table.get('full_model_stood', {})   # start -> share of the grid it stood from

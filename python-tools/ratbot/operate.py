@@ -9,6 +9,7 @@ leg_detection.py), unless it is given with --legs.
 '''
 
 import time
+import threading
 import pygame
 import sys
 import argparse
@@ -145,6 +146,8 @@ def load_design(design, remember=True):
             log.warning(f"Getting up after a fall (F) disabled: {error}")
         try:
             rearing = RecoveryTable(design, REAR_FILE)
+            if rearing.hold is None:
+                raise ValueError(f'{REAR_FILE} has no hold frame')
         except (OSError, ValueError, KeyError) as error:
             log.warning(f"Rearing (U) disabled: {error}")
     control_panel.set_design(design.key)
@@ -227,6 +230,34 @@ def drain():
         log.debug("Data reading failed. Continuing...")
     return replies, lines
 
+# The trot's frames go out from their own thread, on time: the learned and
+# turning gaits need one every 5 ms, and a redraw of the window can block the
+# loop for 30 ms or more (a slow display's flip). With the frames sent from the
+# loop, the turn on the spot only twitched in place on the robot. The loop
+# holds loop_lock except while it sleeps and redraws, so the thread never
+# sends between the loop's own commands, nor while it changes the trot.
+loop_lock = threading.Lock()
+stop_streaming = threading.Event()
+
+def stream_trot():
+    while not stop_streaming.wait(0.001):
+        with loop_lock:
+            if trot is None or stand_up is None or not trot.walking:
+                continue
+            step = trot.tick()
+            if not step:
+                continue
+            if q8.move_all(step[0], step[1], False):
+                stand_up.set_commanded(step[0])
+            else:
+                q8.move_all(*trot.stop(), False)
+                log.error("Could not send a trot frame; stopped.")
+
+sys.setswitchinterval(0.001)        # the thread waits at most this long for Python
+loop_lock.acquire()
+streamer = threading.Thread(target=stream_trot, name='trot frames', daemon=True)
+streamer.start()
+
 startup = None
 if args.legs:
     begin_operation(design_for(args.legs))
@@ -238,7 +269,9 @@ else:
     log.info('Leg detection: lift the robot so the legs hang free, then press Enter.')
 
 while True:
+    loop_lock.release()
     clock.tick(SPEED)
+    loop_lock.acquire()
     events = pygame.event.get()
 
     if startup is not None and startup.active:
@@ -347,6 +380,7 @@ while True:
             log.error(str(error))
 
     # Clear screen and render logger messages
+    loop_lock.release()
     window.fill(eth.BACKGROUND)
     if stand_up is not None:
         display_pose = stand_up
@@ -356,6 +390,7 @@ while True:
                        head=head, trot=trot)
     Q8Logger.render_pygame_messages()  # Draw logger on top
     pygame.display.flip()
+    loop_lock.acquire()
     view = control_panel.robot_view
     if view is not None and view.error and not view_problem_logged:
         log.warning(f"3D model view stopped ({view.error}); showing the schematic.")
@@ -376,12 +411,14 @@ while True:
         if stand_pressed:
             if trot is not None and trot.walking:
                 log.info("Release the walking keys before lying down.")
+            elif stand_up.stage == 'reared':
+                log.info("Press U to come down first.")
             elif stand_up.toggle():
                 log.info("Standing up..." if stand_up.stage == 'measuring' else "Lying down...")
         elif get_up_pressed:
             if recovery is None:
                 log.info("Getting up is not available: its table did not load (see the log).")
-            elif stand_up.stage not in ('released', 'crouched', 'failed', 'standing'):
+            elif stand_up.stage not in ('released', 'crouched', 'failed', 'standing', 'reared'):
                 log.info("Wait for the current motion to finish.")
             else:
                 if trot is not None and trot.walking:
@@ -391,13 +428,17 @@ while True:
         elif rear_table_pressed:
             if rearing is None:
                 log.info("Rearing is not available: its table did not load (see the log).")
-            elif stand_up.stage != 'standing':
+            elif stand_up.stage not in ('standing', 'reared'):
                 log.info("Stand up first (T), then press U to rear.")
-            else:
-                if trot is not None and trot.walking:
-                    trot.stop()
-                stand_up.get_up(rearing)
-                log.info(f"Rearing ({rearing.duration_s:.1f} s): up on the hind feet and tail, then back down.")
+            elif trot is not None and trot.walking:
+                log.info("Release the walking keys before rearing.")
+            elif stand_up.stage == 'standing':
+                if stand_up.rear(rearing):
+                    log.info(f"Rearing up ({(rearing.hold + 1) * rearing.frame_ms / 1000:.1f} s) onto the hind "
+                             f"feet and tail; press U again to come down.")
+            elif stand_up.rear(rearing):
+                log.info(f"Coming down ({(len(rearing.frames) - rearing.hold) * rearing.frame_ms / 1000:.1f} s) "
+                         f"onto all four feet.")
         elif moving_input:
             if trot is None or stand_up.stage != 'standing':
                 if not movement:
@@ -406,14 +447,8 @@ while True:
                 movement = True
             else:
                 direction = input_handler.get_movement_direction()
-                if direction and trot.start_movement(direction):
-                    step = trot.tick()
-                    if step:
-                        if q8.move_all(step[0], step[1], False):
-                            stand_up.set_commanded(step[0])
-                        else:
-                            q8.move_all(*trot.stop(), False)
-                            log.error("Could not send a trot frame; stopped.")
+                if direction:
+                    trot.start_movement(direction)      # stream_trot sends its frames
         elif switch_pressed and trot is not None:
             if trot.switch_gait():
                 gait = trot.profile
@@ -537,6 +572,9 @@ while True:
             log.info(f"Battery: {int(raw_data[0])}%")
             request = "none"
 
+stop_streaming.set()
+loop_lock.release()
+streamer.join()
 if startup is not None and startup.stage == 'detecting':
     q8.abort_probe()
 q8.disable_torque()

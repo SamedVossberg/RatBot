@@ -30,6 +30,10 @@ first frame (own branch and clear of the change points all the way), the motion
 plays by the clock, and from its last frame, the CAD stance, the robot rises to
 the standing pose as after T. Without an IMU the GUI cannot see whether the
 robot got up: the read-back only shows that every joint got where it was sent.
+
+U rears from standing (recovery.REAR_FILE): the legs ease from the pose they
+hold to the table's first frame, play it up to its hold frame and stay there,
+read back ('reared'). U again plays the rest, back to the standing pose.
 """
 
 import math
@@ -163,7 +167,10 @@ class StandUp:
         self.diagnosis = None          # servo_health.Diagnosis once failed and checked
         self._diagnosing = False
         self._reports = []
-        self._table = None             # recovery.RecoveryTable while getting up (F)
+        self._table = None             # recovery.RecoveryTable while getting up (F) or rearing (U)
+        self._frames = None            # the part of it being played
+        self._end = 'stand'            # after the frames: 'stand' (rise to the standing pose) or 'reared'
+        self._doing = 'Getting up'
         self._then = None              # 'recovering' once the ease to its first frame is sent
         self._t0 = 0.0
         self._frame = -1
@@ -190,10 +197,28 @@ class StandUp:
         """F: play ``table`` (recovery.RecoveryTable) from wherever the robot
         lies, then stand. The legs are read first, as for T: after a fall they
         are wherever the fall left them."""
-        if self.stage not in ('released', 'crouched', 'failed', 'standing'):
+        if self.stage not in ('released', 'crouched', 'failed', 'standing', 'reared'):
             return False
-        self._table = table
+        self._table, self._frames, self._end, self._doing = table, table.frames, 'stand', 'Getting up'
         self._measure()
+        return True
+
+    def rear(self, table):
+        """U: from standing, play ``table`` (recovery.RecoveryTable with a hold
+        frame) up to its hold frame and stay there; from 'reared', play the rest
+        and stand. Torque is on and the pose known, so nothing is read first."""
+        if self.stage == 'standing':
+            frames, end, self._doing = table.frames[:table.hold + 1], 'reared', 'Rearing up'
+        elif self.stage == 'reared':
+            frames, end, self._doing = table.frames[table.hold:], 'stand', 'Coming down'
+        else:
+            return False
+        waypoints, error = plan_ease(self.design, self._commanded, frames[0])
+        if error:
+            return self._fail(error, Diagnosis('pose', error, 'Lie the robot down (T), stand it up, then press U.'))
+        self._table, self._frames, self._end = table, frames, end
+        self._steps, self._then = deque(waypoints), 'recovering'
+        self.stage, self.active, self._until = 'rising', False, self.clock()
         return True
 
     def hold(self, positions):
@@ -299,8 +324,15 @@ class StandUp:
     def _play(self, now):
         """Send the get-up frame the clock has reached (move time 0, as the
         learned gaits); after the last one, rise to the standing pose."""
-        frames = self._table.frames
+        frames = self._frames
         index = int((now - self._t0) * 1000.0 / self._table.frame_ms)
+        if index >= len(frames) and self._end == 'reared':
+            # Holding the last frame: read the servos back, as after every motion.
+            self._table = None
+            self._after_check, self.stage = 'reared', 'checking'
+            self.robot.request_telemetry()
+            self._deadline = now + REPLY_TIMEOUT
+            return None
         if index >= len(frames):
             self._table = None
             waypoints, error = plan_motion(self.design, frames[-1], STAND_DEPTH,
@@ -328,7 +360,7 @@ class StandUp:
         present = [servos[11 + i]['deg'] for i in range(8)]
         start = model_angles(self.design, present)
         if self._table is not None:
-            waypoints, error = plan_ease(self.design, start, self._table.frames[0])
+            waypoints, error = plan_ease(self.design, start, self._frames[0])
             again = 'Turn that leg by hand back to its usual pose, then press F.'
             self._then = 'recovering'
         else:
@@ -377,9 +409,10 @@ class StandUp:
             'released': 'T: Stand up  |  F: Get up after a fall  |  Legs released  |  Esc: Exit',
             'measuring': 'Reading joint angles...',
             'capping': 'Setting servo output...',
-            'rising': ('Getting up...' if self._then else 'Standing up...') + '  |  Esc: Exit and release torque',
-            'recovering': 'Getting up...  |  Esc: Exit and release torque',
-            'standing': 'T: Lie down  |  F: Get up after a fall  |  STANDING  |  Esc: Exit and release torque',
+            'rising': (f'{self._doing}...' if self._then else 'Standing up...') + '  |  Esc: Exit and release torque',
+            'recovering': f'{self._doing}...  |  Esc: Exit and release torque',
+            'standing': 'T: Lie down  |  U: Rear  |  F: Get up after a fall  |  STANDING  |  Esc: Exit and release torque',
+            'reared': 'U: Come down  |  REARED - holding  |  Esc: Exit and release torque',
             'lowering': 'Lying down...  |  Esc: Exit and release torque',
             'crouched': 'T: Stand up  |  F: Get up  |  CROUCHED - holding  |  Esc: Exit and release torque',
             'checking': 'Checking that every joint got there...',

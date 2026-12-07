@@ -24,12 +24,60 @@ import time
 from robot_view import LEGS, Rig, model_spec, profile_fraction
 
 SETTLE_S = 1.4          # standing still before walking
+TAIL_LINKS = 6          # flexible tail: hinged links, two of the model's capsules each
 
 
-def load_model(friction=None, kp_scale=1.0):
-    """rat_robot.xml on a floor, with foot friction and servo stiffness set."""
+def flexible_tail(spec, ei):
+    """The model's rigid tail as a chain of links with a pitch and a yaw hinge
+    each, bending stiffness ``ei`` (N m^2) like a rod, silicone mass, touching
+    only the floor. The real tail is silicone round a wire: it bends under the
+    robot's weight, so a rearing robot rests near the tail's root."""
+    import re
+    import mujoco
+    import numpy as np
+    m0 = model_spec().compile()          # geometry from a fresh copy: a spec compiled twice is altered
+    base = m0.body('base').id
+    caps = []
+    for g in range(m0.ngeom):
+        name = m0.geom(g).name
+        if name and re.fullmatch(r'.*_tail_\d+', name) and m0.geom_bodyid[g] == base:
+            rot = np.zeros(9)
+            mujoco.mju_quat2Mat(rot, m0.geom_quat[g])
+            half = rot.reshape(3, 3)[:, 2] * m0.geom_size[g, 1]
+            ends = sorted((m0.geom_pos[g] - half, m0.geom_pos[g] + half), key=np.linalg.norm)
+            caps.append((name, ends[0], ends[1], m0.geom_size[g, 0]))
+    caps.sort(key=lambda c: -c[1][0])    # from the root backwards
+    for name, *_ in caps:
+        spec.delete(spec.geom(name))
+    per = math.ceil(len(caps) / TAIL_LINKS)
+    parent, origin, offset = spec.body('base'), caps[0][1], caps[0][1]
+    for i in range(0, len(caps), per):
+        group = caps[i:i + per]
+        length = sum(np.linalg.norm(c[2] - c[1]) for c in group)
+        mass = sum(math.pi * c[3] ** 2 * np.linalg.norm(c[2] - c[1]) * 1100.0 for c in group)
+        link = parent.add_body(name=f'tail_link_{i // per}', pos=offset)
+        link.mass, link.ipos = mass, (group[-1][2] - group[0][1]) / 2
+        link.inertia = [mass * length ** 2 / 12 + 1e-9] * 3
+        armature = 2e-7
+        for axis, joint in (((0, 1, 0), 'pitch'), ((0, 0, 1), 'yaw')):
+            link.add_joint(name=f'tail_{joint}_{i // per}', type=mujoco.mjtJoint.mjJNT_HINGE, axis=axis,
+                           stiffness=ei / length, armature=armature,
+                           damping=math.sqrt(ei / length * (armature + mass * length ** 2 / 3)))
+        for name, a, b, r in group:
+            link.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=np.r_[a - origin, b - origin],
+                          size=[r, 0, 0], contype=8, conaffinity=1, condim=3, group=3,
+                          solref=[0.05, 1], solimp=[0.6, 0.95, 0.005, 0.5, 2])
+        parent, offset, origin = link, group[-1][2] - origin, group[-1][2]
+    return spec
+
+
+def load_model(friction=None, kp_scale=1.0, tail_ei=None):
+    """rat_robot.xml on a floor, with foot friction and servo stiffness set;
+    ``tail_ei`` makes the tail flexible (flexible_tail)."""
     import mujoco
     spec = model_spec()
+    if tail_ei is not None:
+        flexible_tail(spec, tail_ei)
     # As robot/mujoco/scene.xml: the floor touches legs and body (bits 2, 4).
     spec.worldbody.add_geom(name='floor', type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.05],
                             contype=1, conaffinity=6, condim=3, friction=[0.5, 0.005, 0.0001])
@@ -46,10 +94,10 @@ def load_model(friction=None, kp_scale=1.0):
 class GaitSim:
     """The robot model driven by GUI commands: move_all(angles, ms), run_until(t)."""
 
-    def __init__(self, design, friction=None, kp_scale=1.0):
+    def __init__(self, design, friction=None, kp_scale=1.0, tail_ei=None):
         import mujoco
         self.mujoco = mujoco
-        self.model = load_model(friction, kp_scale)
+        self.model = load_model(friction, kp_scale, tail_ei)
         self.data = mujoco.MjData(self.model)
         mujoco.mj_resetDataKeyframe(self.model, self.data, 0)    # the CAD stance
         mujoco.mj_forward(self.model, self.data)
