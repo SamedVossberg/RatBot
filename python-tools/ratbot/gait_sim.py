@@ -141,12 +141,14 @@ def main():
     started = time.time()
     for profile in trot.profiles:
         row = []
-        for direction in ('f', 'b', 'l', 'r'):
+        for direction in [d for d in ('f', 'b', 'l', 'r', 'fl', 'fr') if d in trot.trajectories[profile.key]]:
             result = walk(trot, profile.key, direction, args.seconds, args.friction, args.kp)
             if result['fell']:
                 row.append(f'{direction} fell')
             elif direction in 'fb':
                 row.append(f"{direction} {result['vx']:6.1f} mm/s")
+            elif len(direction) == 2:
+                row.append(f"{direction} {result['vx']:5.1f} mm/s {result['wz']:5.1f} deg/s")
             else:
                 row.append(f"{direction} {result['wz']:5.1f} deg/s")
         print(f'{profile.title:20s} {getattr(profile, "stride", 0):5.1f} mm  ' + '   '.join(row), flush=True)

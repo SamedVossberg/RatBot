@@ -46,9 +46,11 @@ any of these refuses to load and says why.
 
 G selects the forward gait: the slow and fast trots, then the learned gaits
 (LEARNED, TableProfile), tables of joint frames exported from the
-reinforcement-learning training, quietest first and fastest last. Walking
-backward (S) and turning on the spot (A, D) always play a trot of their own,
-REVERSE (also named TURN), whichever gait is selected. The legs only move fore and aft,
+reinforcement-learning training, quietest first and fastest last, then the
+learned steering (STEERING): tables of one policy that also curve (Q, E) and
+turn on the spot (A, D). Walking backward (S), and turning on the spot with
+every other gait, play a trot of their own, REVERSE (also named TURN),
+whichever gait is selected. The legs only move fore and aft,
 so turning slides the stance feet sideways and takes a quick, springy gait,
 and so does walking backward on this robot. On the full MuJoCo model
 (gait_sim.py) the slow trot hardly walks backward (-1 to 10 mm/s) and does not
@@ -169,6 +171,17 @@ LEARNED = (
     ('ratbot_gait_run9_7999.json', 0.40, 'learned trot'),
     ('ratbot_gait_run9_7999.json', 0.60, 'learned trot'),
 )
+# Learned steering, played after the learned gaits: one policy (robot/rl,
+# RAT_STEER_REF: a learned residual on a differential stride) exported per
+# turn rate, a file per rate. Each speed walks forward on W, curves on Q / E at
+# STEER_CURVE rad/s, turns on the spot on A / D at STEER_SPIN rad/s, and walks
+# backward on S with REVERSE; changing between them passes through the
+# standing pose. Not 0.30 m/s: its curves fold a knee or elbow to 26 deg. See the
+# python-tools README.
+STEERING = (0.10, 0.20)
+STEER_FILE = 'ratbot_steer_wz{:+.1f}.json'
+STEER_CURVE = 0.5
+STEER_SPIN = 0.5
 # Next to this file, or in the executable's bundle (ratbot_build.spec).
 GAIT_DIR = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), 'gaits')
 # The servo gain the tables were trained for; q8Dynamixel::setProfile writes
@@ -409,14 +422,20 @@ def build_table(design, profile):
         if m['clearance'] < MIN_CLEARANCE:
             raise ValueError(f'{profile.title}: {what} brings an elbow or knee within '
                              f'{m["clearance"]:.1f} mm of the floor')
-    m = table_margins(design, frames)
-    profile.warnings = []
-    if m['gap'] < MIN_LEG_GAP:
-        profile.warnings.append(f'front and hind legs come within {m["gap"]:.1f} mm (the trots keep '
-                                f'{MIN_LEG_GAP:g}): try this gait with the robot hanging first')
-    if m['fold'] < MIN_FOLD:
-        profile.warnings.append(f'an elbow or knee folds to {m["fold"]:.0f} deg (the trots keep {MIN_FOLD:g})')
+    profile.warnings = table_warnings(design, frames)
     return {'f': [list(frame) for frame in frames]}
+
+
+def table_warnings(design, frames):
+    """What learned frames break of the trots' leg gap and fold (build_table)."""
+    m = table_margins(design, frames)
+    warnings = []
+    if m['gap'] < MIN_LEG_GAP:
+        warnings.append(f'front and hind legs come within {m["gap"]:.1f} mm (the trots keep '
+                        f'{MIN_LEG_GAP:g}): try this gait with the robot hanging first')
+    if m['fold'] < MIN_FOLD:
+        warnings.append(f'an elbow or knee folds to {m["fold"]:.0f} deg (the trots keep {MIN_FOLD:g})')
+    return warnings
 
 
 def direction_switches(trajectories):
@@ -456,13 +475,14 @@ class SquroTrot:
 
     ``profile`` is the gait G selected; it plays forward. ``sources[key]``
     names the gait that plays each direction of it (``others``, by default
-    REVERSE and TURN), and ``active`` the one playing now.
+    REVERSE and TURN, overridden and extended by a profile's own ``others``,
+    as the learned steering's tables), and ``active`` the one playing now.
     """
 
     def __init__(self, design, clock=None, profiles=None, others=None):
-        """``profiles`` defaults to the two trots plus every learned gait that
-        loads; a learned gait that does not is left out, with the reason in
-        ``refused``. An unsafe trot still raises ValueError."""
+        """``profiles`` defaults to the two trots plus every learned gait and
+        learned steering speed that loads; one that does not is left out, with
+        the reason in ``refused``. An unsafe trot still raises ValueError."""
         self.design = design
         self.refused = []
         if profiles is None:
@@ -472,6 +492,18 @@ class SquroTrot:
                     profiles.append(TableProfile(filename, vx, title))
                 except (OSError, ValueError, KeyError) as error:
                     self.refused.append(f'{title} {vx:.2f} m/s: {error}')
+            for vx in STEERING:
+                try:
+                    p = TableProfile(STEER_FILE.format(0.0), vx, 'learned steering trot')
+                    p.others = {
+                        'b': REVERSE,
+                        'l': TableProfile(STEER_FILE.format(STEER_SPIN), 0.0, 'learned turn left'),
+                        'r': TableProfile(STEER_FILE.format(-STEER_SPIN), 0.0, 'learned turn right'),
+                        'fl': TableProfile(STEER_FILE.format(STEER_CURVE), vx, 'learned curve left'),
+                        'fr': TableProfile(STEER_FILE.format(-STEER_CURVE), vx, 'learned curve right')}
+                    profiles.append(p)
+                except (OSError, ValueError, KeyError) as error:
+                    self.refused.append(f'learned steering trot {vx:.2f} m/s: {error}')
         others = OTHER_DIRECTIONS if others is None else others
         built, meets = {}, {}
 
@@ -485,22 +517,23 @@ class SquroTrot:
             trot(p)
         self.profiles, self.trajectories, self.sources, self.switches = [], {}, {}, {}
         for p in profiles:
-            if isinstance(p, TableProfile):
-                try:
-                    forward = build_table(design, p)['f']
-                except ValueError as error:
-                    self.refused.append(str(error))
-                    continue
-            else:
-                forward = trot(p)['f']
-            sources = dict(others, f=p)
+            sources = dict(others, **getattr(p, 'others', {}), f=p)
+            try:
+                tables = {d: build_table(design, s)['f'] for d, s in sources.items()
+                          if isinstance(s, TableProfile)}
+            except ValueError as error:
+                self.refused.append(str(error))
+                continue
+            if tables:
+                p.warnings = table_warnings(design, [f for frames in tables.values() for f in frames])
             self.sources[p.key] = sources
-            self.trajectories[p.key] = {d: forward if d == 'f' else trot(sources[d])[d]
-                                        for d in DIRECTIONS}
+            self.trajectories[p.key] = {d: tables[d] if d in tables else trot(s)[d]
+                                        for d, s in sources.items()}
             # Directions one trot plays hand over where they meet; the others
-            # pass through the standing pose (tick).
+            # pass through the standing pose (tick). So do the learned
+            # steering's tables: at the same phase two differ by 10 to 20 deg.
             self.switches[p.key] = {(a, b): meets[sources[a].key][a, b]
-                                    for a in DIRECTIONS for b in DIRECTIONS
+                                    for a in sources for b in sources
                                     if a != b and sources[a] is sources[b]}
             self.profiles.append(p)
         self.home = standing_positions(design)
@@ -541,8 +574,11 @@ class SquroTrot:
         return True
 
     def start_movement(self, direction):
-        direction = FALLBACK.get(direction, direction)
-        if direction not in DIRECTIONS:
+        own = self.trajectories[self.profile.key]
+        if direction not in own:
+            direction = direction.split('_')[0]          # 'fl_0.75' (Q, joystick) curves as 'fl'
+            direction = direction if direction in own else FALLBACK.get(direction, direction)
+        if direction not in own:
             return False
         if self.direction is None:
             # From standing: ease to the first frame instead of jumping to it.

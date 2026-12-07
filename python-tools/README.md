@@ -45,11 +45,13 @@ robot on its feet and press **T** to stand up, **T** again to crouch. See
 
 ### Learned gaits (biomimetic legs)
 
-While the robot stands, **G** steps through eight gaits, and only while it is
+While the robot stands, **G** steps through ten gaits, and only while it is
 not walking: the slow and fast trots, then six gaits learned in simulation
-(reinforcement learning, MuJoCo model of this robot), quietest first. Hold
-**W** to walk, and release it to ease back to standing. **S** walks backward
-and **A**/**D** turn on the spot whichever gait is selected (see
+(reinforcement learning, MuJoCo model of this robot), quietest first, then
+the two speeds of the [learned steering](#learned-steering-curves-and-turning-biomimetic-legs).
+Hold **W** to walk, and release it to ease back to standing. **S** walks
+backward and **A**/**D** turn on the spot with the backward and turning trot
+whichever gait is selected, except the learned steering (see
 [Walking backward and turning](#walking-backward-and-turning-biomimetic-legs)).
 
 | Gait | Speed in simulation | |
@@ -115,6 +117,57 @@ check a gait change before trying it on the robot (it needs `mujoco`):
 venv/bin/python ratbot/gait_sim.py                     # every gait, every direction
 venv/bin/python ratbot/gait_sim.py --kp 2 --friction 0.4
 ```
+
+### Learned steering: curves and turning (biomimetic legs)
+
+The last two gaits **G** reaches, "learned steering trot" at 0.10 and
+0.20 m/s, come from one policy that was trained to steer. With one selected:
+
+| Key | Plays |
+|---|---|
+| **W** | forward at the gait's speed |
+| **Q** / **E** | a curve to the left / right at that speed, 0.5 rad/s commanded |
+| **A** / **D** | turning on the spot, 0.5 rad/s commanded |
+| **S** | the backward and turning trot |
+
+Changing between them while walking passes through the standing pose (about
+1 s). The tables do not hand over mid-stride: at the same point of the cycle
+two of them differ by 10 to 20 deg. With every other gait **Q** and **E** walk
+straight ahead, as before.
+
+On the full MuJoCo model, through the GUI's own sequence (`gait_sim.py`), over
+foot friction 0.4 to 1.2:
+
+| | servo stiffness ×1 (measured) | ×1.5 | ×2 |
+|---|---|---|---|
+| forward, 0.10 / 0.20 m/s | 110–147 / 218–299 mm/s over all three, never fell | | |
+| turning on the spot | 16–39 deg/s | 37–54 deg/s | 24–54 deg/s, fell 3 times in 8 |
+| curve, 0.10 m/s | 18–95 mm/s, 16–41 deg/s | −14–60 mm/s, 38–57 deg/s | −28–41 mm/s, 40–71 deg/s |
+| curve, 0.20 m/s | 81–176 mm/s, 17–32 deg/s | −55–36 mm/s, 46–69 deg/s | fell 7 times in 8 |
+
+The backward and turning trot turns at 10 to 43 deg/s and never fell there.
+So at the measured stiffness the learned steering turns and curves on every
+floor tried. If the servos turn out stiffer, the curves turn on the spot more
+than they move, and at twice the stiffness the faster curve and some spins
+fall (**F** gets the robot up).
+Commanding 1 rad/s turned twice as fast but fell in 14 of the 48 runs, all
+with stiffer servos, so the GUI plays 0.5 rad/s.
+
+- **Check it hanging first.** The curves, the spins and forward at 0.20 m/s
+  bring front and hind legs within 12 to 17 mm (the trots keep 18), and the
+  0.20 m/s curve folds a knee or elbow to 39 deg; the GUI warns when the gait
+  is selected. Forward at 0.10 m/s keeps every margin of the trots.
+- **Rails.** The full model's 5 V rail current stays under 0.6 A for 99 % of
+  every table.
+- **Open loop.** Like the other learned gaits, no IMU: the turn rate depends
+  on the floor, and the heading drifts.
+
+The tables are `ratbot/gaits/ratbot_steer_wz+0.0.json`, `wz+0.5` and `wz-0.5`
+(forward, left, right), exported by `robot/rl/tools/ratbot_gait.py` from run
+`2026-12-04_21-00-21_steer_diff_blind`, model_2999 (README of `robot/rl`,
+Differential steering). `STEERING`, `STEER_CURVE` and `STEER_SPIN` in
+`ratbot/squro_gait.py` pick the speeds and turn rates; each speed loads only
+if all of its tables pass the same checks as the learned gaits.
 
 ### Getting up after a fall (biomimetic legs)
 
