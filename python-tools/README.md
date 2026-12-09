@@ -144,41 +144,51 @@ The new tables were found by a cross-entropy search over open-loop gaits on
 the full MuJoCo model (`gait_sim.py`): stride and phase of each leg, cycle,
 stance share, lift, height and reach. Each candidate was scored by its slowest
 turn over servo stiffness ×0.8 to ×1.5 and foot friction 0.6 to 1.2.
+Candidates had to keep every frame within what the servos can follow (no joint
+commanded faster than 1900 deg/s; the XL330 runs 2300 unloaded), the rail
+estimate at ×1 under 1.3 A, and the GUI's own leg limits, floor clearance
+included.
 
-- **Spin.** A fast tank turn: one side steps back while the other steps
-  forward, 36 to 49 mm strides lifted 25 mm, 16 frames (80 ms) a cycle.
+- **Spin.** A diagonal pivot: the front left leg steps back 50 mm while the
+  hind right steps forward 53 mm, and the other two barely step (2 to 5 mm),
+  lifted 20 mm: 33 frames (165 ms) a cycle.
 - **Curve.** A quick trot whose inner hind leg steps back (44 mm) while the
   other three step forward (27 to 56 mm), so the hind end swings out:
   30 frames (150 ms) a cycle.
 
 On the full model, over foot friction 0.4 to 1.2, both directions (they are
-mirror images); nothing fell in the 80 runs:
+mirror images); one run fell, the spin right at ×2 and friction 1.2:
 
 | | stiffness ×0.8 | ×1 (measured) | ×1.5 | ×2 |
 |---|---|---|---|---|
-| **A**/**D** spin | 36–52 deg/s | 61–86 deg/s | 109–163 deg/s | 142–223 deg/s |
+| **A**/**D** spin | 24–34 deg/s | 44–52 deg/s | 78–171 deg/s | 90–155 deg/s |
 | old turn (backward trot) | 3–16 deg/s | 10–25 deg/s | | |
 | **Q**/**E** curve, turn rate | 37–45 deg/s | 61–73 deg/s | 84–114 deg/s | 64–134 deg/s |
 | **Q**/**E** curve, speed along the path | 97–118 mm/s | 170–199 mm/s | 274–339 mm/s | 276–397 mm/s |
 
 At the measured stiffness the curve's radius is about 16 cm. The spin turns
-about a point 2 to 5 cm from the body's centre at ×0.8 and ×1. With stiffer
-servos (×1.5) it starts to walk in small circles, about 7 cm across.
+about a point 1 to 4 cm from the body's centre at ×0.8 to ×1.5.
+
+The spin replaced a faster one (80 ms a cycle, 61 to 86 deg/s at ×1 in the
+model) that turned the robot into jerky twitching. That one asked the joints
+for up to 4000 deg/s, which no XL330 can do, drew about 1.7 A per rail, and
+turned only through how the model's servos lag behind; with a 40 ms gap in the
+frames it fell to 8 to 15 deg/s. The new one, with a 40 ms gap after every
+redraw, still turns at 23 to 41 deg/s.
 `gait_sim.py` now reports a curve's speed along its path, in the body's own
 heading; before, it measured from the starting heading, which on a strong curve
 shows forward speed as sideways drift.
 
 - **Check it hanging first.** The tables bring front and hind legs within
-  12 mm (the trots keep 18); the GUI says so in the log at startup. The
+  13 mm (the trots keep 18); the GUI says so in the log at startup. The
   model has no collision geometry on the pushrods and cranks.
-- **Rails.** At ×1 the spin draws about 1.7 A and the curve up to 1.5 A on a
-  5 V rail (99th percentile of the full model's estimate). Both are more than
-  the 1.2 A estimated for four servos, which has not been measured. If servos
+- **Rails.** At ×1 the spin draws up to 1.2 A and the curve up to 1.5 A on a
+  5 V rail (99th percentile of the full model's estimate), against the 1.2 A
+  estimated for four servos, which has not been measured. If servos
   drop torque (Input Voltage Error), press **X**.
-- **Stiffer servos turn faster.** At P800 (×2) the same spin turns at 142 to
-  223 deg/s in the model, at about 4 A per rail. The firmware writes P400 with
-  every profile change (`q8Dynamixel::setProfile`), so that needs a firmware
-  change and a check of the rails first.
+- **Stiffer servos turn faster.** At P800 (×2) the same spin turns at 90 to
+  155 deg/s in the model, at up to 3 A per rail. Turning plays at P400; the
+  firmware's command 12 (below) could set P800, but check the rails first.
 - **Open loop.** No IMU: the turn rate depends on the floor, and the heading
   drifts.
 

@@ -162,11 +162,11 @@ OTHER_DIRECTIONS = {'b': REVERSE, 'l': TURN, 'r': TURN}
 # Found by a cross-entropy search over open-loop gaits on the full MuJoCo model
 # (gait_sim.py): signed stride, phase per leg, cycle, stance share, lift,
 # height and reach, scored by the slowest turn over servo stiffness x0.8 to
-# x1.5 and foot friction 0.6 to 1.2. Turning is limited by how stiff the servos
-# are: over friction 0.4 to 1.2 the spin turns at 61 to 86 deg/s at x1
-# (REVERSE: 10 to 25) and 36 to 52 at x0.8 (REVERSE: 3 to 16), and the curve
-# at 61 to 73 deg/s on a radius of about 16 cm at x1. See the python-tools
-# README.
+# x1.5 and foot friction 0.6 to 1.2, with no joint commanded faster than the
+# servos can follow. Turning is limited by how stiff the servos are: over
+# friction 0.4 to 1.2 the spin turns at 44 to 52 deg/s at x1 (REVERSE: 10 to
+# 25) and 24 to 34 at x0.8 (REVERSE: 3 to 16), and the curve at 61 to 73 deg/s
+# on a radius of about 16 cm at x1. See the python-tools README.
 # Each file holds a side's spin (vx 0.0) and curve (CURVE_VX).
 TURN_FILE = 'ratbot_turn_{}.json'
 CURVE_VX = 0.2

@@ -551,9 +551,9 @@ class LearnedGaitTests(unittest.TestCase):
         self.assertEqual(sent[0][1], p.ramp[1])            # still picked by the clock
 
 
-# On the full model over friction 0.4 to 1.2 the spin turns at 36 deg/s or more
-# and the curve at 37 deg/s and 97 mm/s or more, at stiffness x0.8 and x1.
-MIN_TURN = {'l': 30.0, 'r': 30.0, 'fl': 30.0, 'fr': 30.0}   # deg/s
+# On the full model at the default friction the spin turns at 31 deg/s at
+# stiffness x0.8 (50 at x1), and the curve at 37 deg/s and 97 mm/s or more.
+MIN_TURN = {'l': 25.0, 'r': 25.0, 'fl': 30.0, 'fr': 30.0}   # deg/s
 MIN_CURVE_VX = 80.0                                         # mm/s along the path
 MAX_SPIN_DRIFT = 30.0                                       # mm/s
 
