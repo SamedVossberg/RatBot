@@ -35,14 +35,314 @@ geometry tests do not establish that a weighted robot can hold this pose.
 Support the chassis during the first physical trial. No feedback balancing is
 implemented; the preview's body angle is illustrative.
 
-The GUI includes a picture for all eight gaits, sitting and rearing. The
-picture follows **G**, **P** and **U**, and returns to the selected gait after lowering.
-These are illustrations of the commanded geometry, not live measurements.
-Regenerate the pictures after changing gait or sitting parameters:
+On startup the GUI detects which legs are fitted before anything moves: lift
+the robot so the legs hang free and press Enter. Each joint is swept gently to
+its stop and back, and the stops are matched against recordings; the first time,
+pick the fitted design and press R to record it. `--legs Q8` or
+`--legs BIOMIMETIC` skips detection. Biomimetic legs start released: set the
+robot on its feet and press **T** to stand up, **T** again to crouch. See
+[Leg designs](docs/leg_designs.md) for how the sweeps are kept safe.
+
+### Learned gaits (biomimetic legs)
+
+While the robot stands, **G** steps through eight gaits, and only while it is
+not walking: the slow and fast trots, then six gaits learned in simulation
+(reinforcement learning, MuJoCo model of this robot), quietest first.
+Hold **W** to walk, and release it to ease back to standing. Whichever gait is
+selected, **S** walks backward with the backward trot (see
+[Walking backward](#walking-backward-biomimetic-legs)), **A**/**D** turn on the
+spot and **Q**/**E** curve (see
+[Turning and curves](#turning-and-curves-biomimetic-legs)).
+
+| Gait | Speed in simulation | |
+|---|---|---|
+| learned quiet trot, 0.10 / 0.15 / 0.20 m/s | 105 / 162 / 216 mm/s | softest landings, all margins of the trots kept |
+| learned trot, 0.30 / 0.40 / 0.60 m/s | 309 / 410 / 598 mm/s | front and hind legs come within 11 to 13 mm (the trots keep 18) |
+
+- **Forward.** The tables walk straight ahead. **S**, **A**, **D**, **Q** and
+  **E** play gaits of their own instead; from walking forward the robot eases
+  to standing and then into the new direction.
+- **No feedback.** They play open loop and need no IMU or servo readings.
+  Their heading can drift.
+- **How frames are sent.** Each gait is one cycle of joint frames at 200 Hz,
+  sent with move time 0 (no servo profile) as in training. A thread of their
+  own sends them (`stream_trot` in `ratbot/operate.py`), so redrawing the
+  window does not hold them back. Frames are picked by the clock, so a late or
+  lost frame (ESP-NOW) is skipped instead of slowing the gait. The controller dongle forwards at most 250
+  commands a second. If walking stutters or lags, set `TABLE_SEND_MS` in
+  `ratbot/squro_gait.py` to 10 or 20 (100 or 50 Hz). Training held each
+  target for 20 ms, so 50 Hz is still what the policy saw.
+- **Starting.** A table is one cycle of a gait already at speed. Played at
+  full swing from standing, its feet sweep back at up to 0.6 m/s under a body
+  at rest, and the robot lurches for its first second. So every learned gait
+  eases to the cycle's mean pose, then grows from no swing to the full table
+  over `TABLE_RAMP_S` (0.8 s), in the cycle's own phase. On the full MuJoCo
+  model the 0.30 to 0.60 m/s gaits' first half second turned the body at up to
+  460 deg/s without this, against 60 to 80 deg/s while walking; with it they
+  start no rougher than they walk. The turning tables (A, D, Q, E) start at
+  full swing, as their search scored them.
+- **Check the fast gaits first.** When you select a 0.30 m/s or faster gait,
+  the GUI warns that the front and hind legs come closer than the trots allow.
+  The training model has no collision geometry on the pushrods and cranks, so
+  play such a gait with the robot hanging first and watch the legs. Step the
+  speed up one gait at a time: the 5 V rails' real limit is not measured yet,
+  and a servo below 3.5 V drops torque (**X** recovers it).
+
+The tables are in `ratbot/gaits/`. They were exported by
+`robot/rl/tools/ratbot_gait.py`, which also checks them on the full MuJoCo
+model. To add one, copy its JSON there and add a line to `LEARNED` in
+`ratbot/squro_gait.py`. On loading, every frame, and the ease from standing
+into the gait, must keep each leg on its own kinematic branch, clear of the
+change points and with elbows and knees clear of the floor. A gait that fails
+is left out, and the log says why.
+
+### Walking backward (biomimetic legs)
+
+**S** walks backward with one trot, whichever gait **G** selected: 34 mm
+stride lifted 20 mm, a 0.36 s cycle, at the standing height and stride
+centres, so starting it does not slide the feet. Backing up needs a quick,
+springy trot on this robot. The slow trot hardly backs up, and the learned
+gaits only walk forward (played backwards, their tables drift sideways or
+fall). Changing to or from forward passes through the standing pose. If the
+turning tables are missing or fail their checks, this trot also turns on
+**A**/**D** (10 to 25 deg/s), and **Q**/**E** walk straight ahead.
+
+On the full MuJoCo model, over servo stiffness ×1, ×1.5 and ×2 and foot
+friction 0.4 to 1.2 (worst / median / best):
+
+| | backward (mm/s) | turning (deg/s) |
+|---|---|---|
+| backward and turning trot | 105 / 125 / 141 | 10 / 28 / 43 |
+| fast trot (played S, A, D before) | 35 / 100 / 107 | 8 / 25 / 33 |
+| slow trot (played S, A, D before) | −1 / 5 / 10 | 0 / 1 / 2 |
+
+The trot was picked from 185 safe trots simulated this way, by its worst
+case. Turning is slowest on a grippy floor. `ratbot/gait_sim.py` plays the
+GUI's gaits on the model exactly as they are sent to the robot; run it to
+check a gait change before trying it on the robot (it needs `mujoco`):
+
+```bash
+venv/bin/python ratbot/gait_sim.py                     # every gait, every direction
+venv/bin/python ratbot/gait_sim.py --kp 2 --friction 0.4
+```
+
+### Turning and curves (biomimetic legs)
+
+Whichever gait **G** selected, **A**/**D** turn on the spot and **Q**/**E**
+curve left / right (the joystick's diagonals curve too). Each is one cycle of
+joint frames, sent like the learned gaits (200 Hz, move time 0). Changing
+between them, or to **W** or **S**, passes through the standing pose (about
+1 s).
+
+The legs only move fore and aft, so turning always slides stance feet sideways,
+and on this long robot the servos must push the feet hard to do it. How hard
+they push is set by the servo stiffness (Position P Gain 400, written by the
+firmware), and turning depends on it more than on anything else. The old
+turn (the backward trot) managed 10 to 25 deg/s at the measured stiffness and
+3 to 16 deg/s with servos 20 % softer, which is why the robot hardly turned.
+The new tables were found by a cross-entropy search over open-loop gaits on
+the full MuJoCo model (`gait_sim.py`): stride and phase of each leg, cycle,
+stance share, lift, height and reach. Each candidate was scored by its slowest
+turn over servo stiffness ×0.8 to ×1.5 and foot friction 0.6 to 1.2.
+Candidates had to keep every frame within what the servos can follow (no joint
+commanded faster than 1900 deg/s; the XL330 runs 2300 unloaded), the rail
+estimate at ×1 under 1.3 A, and the GUI's own leg limits, floor clearance
+included.
+
+- **Spin.** A diagonal pivot: the front left leg steps back 50 mm while the
+  hind right steps forward 53 mm, and the other two barely step (2 to 5 mm),
+  lifted 20 mm: 33 frames (165 ms) a cycle.
+- **Curve.** A quick trot whose inner hind leg steps back (44 mm) while the
+  other three step forward (27 to 56 mm), so the hind end swings out:
+  30 frames (150 ms) a cycle.
+
+On the full model, over foot friction 0.4 to 1.2, both directions (they are
+mirror images); one run fell, the spin right at ×2 and friction 1.2:
+
+| | stiffness ×0.8 | ×1 (measured) | ×1.5 | ×2 |
+|---|---|---|---|---|
+| **A**/**D** spin | 24–34 deg/s | 44–52 deg/s | 78–171 deg/s | 90–155 deg/s |
+| old turn (backward trot) | 3–16 deg/s | 10–25 deg/s | | |
+| **Q**/**E** curve, turn rate | 37–45 deg/s | 61–73 deg/s | 84–114 deg/s | 64–134 deg/s |
+| **Q**/**E** curve, speed along the path | 97–118 mm/s | 170–199 mm/s | 274–339 mm/s | 276–397 mm/s |
+
+At the measured stiffness the curve's radius is about 16 cm. The spin turns
+about a point 1 to 4 cm from the body's centre at ×0.8 to ×1.5.
+
+The spin replaced a faster one (80 ms a cycle, 61 to 86 deg/s at ×1 in the
+model) that turned the robot into jerky twitching. That one asked the joints
+for up to 4000 deg/s, which no XL330 can do, drew about 1.7 A per rail, and
+turned only through how the model's servos lag behind; with a 40 ms gap in the
+frames it fell to 8 to 15 deg/s. The new one, with a 40 ms gap after every
+redraw, still turns at 23 to 41 deg/s.
+`gait_sim.py` now reports a curve's speed along its path, in the body's own
+heading; before, it measured from the starting heading, which on a strong curve
+shows forward speed as sideways drift.
+
+- **Check it hanging first.** The tables bring front and hind legs within
+  13 mm (the trots keep 18); the GUI says so in the log at startup. The
+  model has no collision geometry on the pushrods and cranks.
+- **Rails.** At ×1 the spin draws up to 1.2 A and the curve up to 1.5 A on a
+  5 V rail (99th percentile of the full model's estimate), against the 1.2 A
+  estimated for four servos, which has not been measured. If servos
+  drop torque (Input Voltage Error), press **X**.
+- **Stiffer servos turn faster.** At P800 (×2) the same spin turns at 90 to
+  155 deg/s in the model, at up to 3 A per rail. Turning plays at P400; the
+  firmware's command 12 (below) could set P800, but check the rails first.
+- **Open loop.** No IMU: the turn rate depends on the floor, and the heading
+  drifts.
+
+The tables are `ratbot/gaits/ratbot_turn_left.json` and `ratbot_turn_right.json`
+(spin at vx 0.0, curve at `CURVE_VX`; `TURN_FILE` in `ratbot/squro_gait.py`).
+Each also records the search's genome. They load only if every frame passes
+the learned gaits' checks. The search and export are `robot/rl/tools/turn_search.py`
+and `turn_export.py` (README of `robot/rl`).
+
+### Getting up after a fall (biomimetic legs)
+
+Press **F** when the robot lies on its back or on either side. It works after
+**T** (standing or lying down), with the torque released, after a failed stand
+up, and while walking (the trot stops first). The robot has no IMU and cannot
+tell how it lies, so one motion is played from wherever it is:
+
+1. The GUI reads the legs, sets full output and arms them where they are, as
+   **T** does, then eases them to the first pose (every crank towards the low
+   end of its travel) and holds it for 1.5 s. On its side, the robot rolls onto
+   its back; on its back, it stays there.
+2. A table (`ratbot/gaits/ratbot_recovery.json`, 200 Hz, move time 0, like the
+   learned gaits) rolls it over a side onto its feet, ending in the CAD stance.
+3. It rises to the standing pose as after **T**. About 8 s in all.
+
+**Esc** stops it and releases torque. The GUI cannot see whether the robot got
+up: if it still lies there, press **F** again. Keep hands clear: the legs swing
+through their whole travel.
+
+On the full MuJoCo model it stood up every time: from its back and both sides,
+rolled ±0.3 rad and pitched ±0.2 rad off them, at servo stiffness ×0.9 to ×2,
+foot friction 0.5 and 1.0, 2 and 15 ms of command latency, with and without
+noslip (360 runs). It also stood in 384 runs with small random changes at
+stiffness ×1 and ×1.5, in 108 runs of the GUI's own sequence on
+`ratbot/gait_sim.py`, and from every angle it can lie at. `test_recovery.py`
+replays nine of them. Simulation only, so far:
+
+- Rolling off the back is marginal on these legs, because no joint swings
+  sideways. An earlier motion stood in only 66 to 75 % of the small changes at
+  the measured stiffness (×1), so expect the real robot to fail sometimes.
+- Pressing **F** on a robot that is on its feet can tip it over (at ×1.5,
+  within 22° of upright). Press **T** to stand up from its feet.
+- The estimated current of the hind servos' 5 V rail stays under 1 A for 99 %
+  of the motion at ×1 and goes over 1.2 A for 8 ms at most; with stiffer
+  servos (×1.5) it goes over 1.2 A for up to 65 ms. If the hind servos drop
+  torque (Input Voltage Error), press **X**.
+- Tested on floors with friction 0.5 to 1.0, not on carpet or slopes.
+
+Every frame keeps the trots' leg limits (each leg on its own branch, 25° from a
+change point, knees and elbows folded no tighter than 40°, front and hind legs
+18 mm apart). A table that breaks one does not load, and **F** is then
+disabled with a warning in the log. The motion was found by a search on the
+full model (`robot/rl/tools/recovery_table.py`). The learned stand-up policy
+in `robot/rl` is not used: it needs an IMU, and its motion crosses the legs.
+
+### Jumping (biomimetic legs)
+
+Press **J** or **K** while standing (after **T**, not while walking). Both are
+level jumps, chosen for the body's and the feet's height and the time in the
+air, less the body's tilt. They differ in the servo gain they were made for:
+
+- **J** (`ratbot/gaits/ratbot_jump_level.json`) plays at Position P gain 400,
+  the gain every other motion uses. It works with the current firmware.
+- **K** (`ratbot/gaits/ratbot_jump_level_p800.json`) plays at P gain 800, the
+  gain the firmware's own Q8 jump uses, and jumps about twice as high. It needs
+  the robot firmware from this branch (special command 12, below).
+
+Each plays like the get-up: the legs ease from standing to the table's first
+pose (the CAD stance), the 2 s table plays (200 Hz, move time 0), and the robot
+rises to the standing pose again. For **K** the GUI first sets P gain 800 and
+moves nothing until every leg servo has confirmed it. After the last frame it
+sets 400 and waits for the confirmation again before the rise. A failure also
+sets 400, and the firmware goes back to 400 by itself whenever torque goes off
+(**Esc**, a lost link) and on **X**. A robot that does not answer the gain
+command (older firmware) does not jump; the log says to flash the firmware.
+
+Simulation results, not yet tried on the robot:
+
+| | J (P 400) | K (P 800) |
+|---|---|---|
+| Landed, 144 full-model conditions | 95.8 % | 100 % |
+| Body rise above takeoff, mean | 21 mm | 37 mm |
+| Feet off the floor, mean | 52 mm | 60 mm |
+| Time in the air, mean | 121 ms | 154 ms |
+| Body tilt, mean / largest | 4.8° / 7° | 7.4° / 11° |
+| GUI sequence on `gait_sim.py`, stiffness ×1 / ×0.8: air time | 125 / 117 ms | 220 / 207 ms |
+
+The 144 conditions vary servo stiffness (×0.8 to ×1.5), stall torque (×0.75 to
+×1), foot friction (0.4 to 1.2), command latency (5 or 15 ms) and body mass
+(×1 or ×1.15). Every miss of **J** is at stiffness ×0.8: the softer front legs
+give on landing and a lower front leg touches the floor.
+
+Before the first jumps:
+
+- **Power.** Each jump draws up to 6 to 7 A per 5 V servo rail in the current
+  model, above 1.2 A for 70 ms (**J**) or 144 ms (**K**). The rails' real limit
+  has not been measured. A rail that sags below 3.5 V makes the servos drop
+  torque mid-jump (Input Voltage Error; **X** recovers it).
+- Hang the robot and play the jump in the air first. Then try **J** before **K**
+  on a hard floor, and catch the robot by hand the first few times.
+- Keep hands clear: the legs push hard and fast.
+
+**Firmware.** `firmware/ratbot_robot` takes special command 12: the first field
+is the P gain for the leg servos (IDs 11-18), clamped to 400 to 800. The robot
+answers with tag 61004, the gain it now holds, and a bit mask of the servos that
+confirmed it. Every later profile change writes that gain too. It builds with
+the espressif32 6.x platform (Arduino core 2); the newest platform (Arduino core
+3) fails on the ESP-NOW receive callback, in code the gain command does not touch.
+
+Both tables keep the trots' leg limits like the get-up; one that breaks a limit
+does not load, and its key is then disabled with a warning in the log. They were
+made on the full MuJoCo model in `robot/rl` (`Rat-Jump-Ref-Flat`,
+`tools/jump_search.py`, `tools/jump_table.py`): **J** is a searched open-loop
+table, **K** a policy trained on top of one. `test_jump.py` checks the gain
+handshake, both keys and both jumps on `gait_sim.py`.
+
+### 3D model view (biomimetic legs)
+
+With biomimetic legs fitted, the picture is the robot's MuJoCo model, the one
+the simulation and the learned gaits use, built from the Fusion document
+(`ratbot/model/`). It shows the pose last sent to the robot: standing up,
+walking, turning, lying down and the head. Each command reaches its target
+over its move time, as the servos do. While the legs are released it shows the
+angles read back from the servos, once there is a reading. The body rests on
+its lowest front and hind feet; nothing is simulated, so the robot walks on
+the spot. Drag the picture to turn the view, scroll to zoom, double-click to
+reset.
+
+The view needs `mujoco` (in `requirements.txt`). Without it, or without
+OpenGL, the GUI shows the schematic picture as before and the log says why.
+It renders on its own thread at 30 frames a second; on an M1 Pro the GUI loop
+kept 159 of its 160 iterations a second. `ratbot/model/README.md` says how to
+update the model after a new Fusion export.
+
+Press **L** to change the leg design. The picker lists Q8, Full range and
+Biomimetic; Up/Down choose, Enter starts the attachment calibration for that
+design, Esc cancels without changing anything. Calibration drives every joint
+to the design's mounting pose and holds it there while the linkages are fitted.
+Support the robot first: the feet leave the ground and torque is held until you
+press Enter or Esc. See [Leg designs and attachment calibration](docs/leg_designs.md)
+for the geometry, the mounting poses and the head-servo wiring.
+
+Where the 3D view is not shown (Q8 legs, or no MuJoCo), the GUI shows
+pictures: one for all eight gaits, sitting and rearing, **for each leg
+design**. The picture follows **G**, **P** and **U**, and returns to the
+selected gait after lowering; fitting a different design through **L** swaps
+the whole set, along with that design's gait table and static poses. These are
+illustrations of the commanded geometry, not live measurements. Regenerate
+every design's pictures after changing gait or pose parameters:
 
 ```bash
 venv/bin/python ratbot/pose_preview.py
 ```
+
+They are written to `docs/poses/<design>/`.
 
 Run the hardware-free geometry, input, image and GUI tests:
 

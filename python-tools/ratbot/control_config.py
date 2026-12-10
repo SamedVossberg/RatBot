@@ -12,6 +12,9 @@ from helpers import Q8Logger
 # KEYBOARD CONFIGURATION
 # =============================================================================
 
+# Held keys that turn the head; Down centres it (an action below).
+HEAD_KEYS = {'left': pygame.K_LEFT, 'right': pygame.K_RIGHT}
+
 KEYBOARD_MAPPING = {
     'movement': {
         'forward': pygame.K_w,
@@ -28,10 +31,16 @@ KEYBOARD_MAPPING = {
         'battery': pygame.K_b,
         'switch_gait': pygame.K_g,
         'jump': pygame.K_j,
+        'high_jump': pygame.K_k,      # per-leg legs only: the jump made for P gain 800
         'reset': pygame.K_r,
         'exit': pygame.K_ESCAPE,
         'record': pygame.K_z,
         'show_range': pygame.K_c,
+        'change_legs': pygame.K_l,
+        'stand': pygame.K_t,
+        'get_up': pygame.K_f,
+        'centre_head': pygame.K_DOWN,
+        'swap_head': pygame.K_y,
         'recover': pygame.K_x,
     }
 }

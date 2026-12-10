@@ -26,6 +26,13 @@ class q8Dynamixel
     void setOpMode();
     void setProfile(uint16_t dur);
     void setGain(uint16_t p_gain);
+    // Position P gain kept on the leg servos (special command 12), for a table
+    // made at another gain. Clamped to [P_GAIN_DEFAULT, P_GAIN_MAX]; every
+    // later profile change writes it too. Torque off and recover() go back to
+    // P_GAIN_DEFAULT. Returns the bit mask of servos that confirmed it.
+    uint16_t applyGain(int32_t p_gain);
+    static const uint16_t P_GAIN_DEFAULT = 400;
+    static const uint16_t P_GAIN_MAX = 800;
     void moveSingle(int32_t val);
     void bulkWrite(int32_t values[8]);
     uint16_t* syncRead();
@@ -33,6 +40,17 @@ class q8Dynamixel
     uint8_t reportFaults();
     void recover();
     uint8_t parseData(const char* myData);
+    // While a leg probe owns the servo bus, parseData serves only battery and
+    // abort requests; every other packet is dropped without touching the bus.
+    void lockMotion(bool locked) { _motionLocked = locked; }
+    bool motionLocked() const { return _motionLocked; }
+    const float* probeExcursion() const { return _probeExcursion; }
+    int32_t probePwm() const { return _probePwm; }
+    int32_t capPwm() const { return _capPwm; }
+    int32_t gainRequest() const { return _gainRequest; }
+    uint16_t pGain() const { return _pGain; }
+    float headDeg() const { return _headDeg; }
+    uint32_t headMs() const { return _headMs; }
 
   private:
     Dynamixel2Arduino& _dxl; // Member variable to store the object of Dynamixel2Arduino
@@ -63,6 +81,14 @@ class q8Dynamixel
     bool _torqueFlag = false;
     bool _prevTorqueFlag = false;
     uint8_t _specialCmd = 0;
+    volatile bool _motionLocked = false;
+    float _probeExcursion[8] = {0};
+    int32_t _probePwm = 0;
+    int32_t _capPwm = 0;
+    int32_t _gainRequest = 0;
+    uint16_t _pGain = P_GAIN_DEFAULT;
+    float _headDeg = 0;
+    uint32_t _headMs = 0;
     int32_t _deg2Dxl(float deg);
     float _dxl2Deg(int32_t dxlRaw);
     void expandArrays();

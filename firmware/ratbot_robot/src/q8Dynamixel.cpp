@@ -81,6 +81,12 @@ void q8Dynamixel::enableTorque(){
 
 void q8Dynamixel::disableTorque(){
   _dxl.torqueOff(BROADCAST_ID);
+  // A raised table gain never outlives the motion: released legs come back at
+  // the default (the GUI's exit, a lost link, setOpMode).
+  if (_pGain != P_GAIN_DEFAULT){
+    _pGain = P_GAIN_DEFAULT;
+    setGain(_pGain);
+  }
 }
 
 void q8Dynamixel::toggleTorque(bool flag){
@@ -167,6 +173,7 @@ void q8Dynamixel::recover(){
     _dxl.reboot(_DXL[i], 200);
   }
   delay(500);
+  _pGain = P_GAIN_DEFAULT;
   setOpMode();
   _profileValid = false;
   setProfile(_profile);
@@ -184,7 +191,7 @@ void q8Dynamixel::setProfile(uint16_t dur){
   // new timing and the rest on the old one, which desynchronises the gait.
   bool allConfirmed = true;
   for (int i = 0; i < _idCount; i++){
-    allConfirmed &= writeVerified(POSITION_P_GAIN, _DXL[i], 400);
+    allConfirmed &= writeVerified(POSITION_P_GAIN, _DXL[i], _pGain);
     allConfirmed &= writeVerified(PROFILE_VELOCITY, _DXL[i], dur);
     allConfirmed &= writeVerified(PROFILE_ACCELERATION, _DXL[i], dur / 3);
   }
@@ -201,6 +208,17 @@ void q8Dynamixel::setGain(uint16_t p_gain){
   for (int i = 0; i < _idCount; i++){
     _dxl.writeControlTableItem(POSITION_P_GAIN, _DXL[i], p_gain);
   }
+}
+
+uint16_t q8Dynamixel::applyGain(int32_t p_gain){
+  if (p_gain < P_GAIN_DEFAULT) p_gain = P_GAIN_DEFAULT;
+  if (p_gain > P_GAIN_MAX) p_gain = P_GAIN_MAX;
+  _pGain = static_cast<uint16_t>(p_gain);
+  uint16_t confirmed = 0;
+  for (int i = 0; i < _idCount; i++){
+    if (writeVerified(POSITION_P_GAIN, _DXL[i], _pGain)) confirmed |= (1u << i);
+  }
+  return confirmed;
 }
 
 void q8Dynamixel::moveSingle(int32_t val){
@@ -279,14 +297,19 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
   char* token = strtok(const_cast<char*>(myData), ",");
   int index = 0;
   int check = 0;
-  
+  float fields[8] = {0};
+
   while (token != nullptr && index < 8) {  // First 8 contain joint positions
-    _posArray[index++] = _deg2Dxl(std::atof(token));
+    fields[index++] = std::atof(token);
     token = strtok(nullptr, ",");
   }
+  if (token == nullptr && _motionLocked) return 0;
   if (token != nullptr) {                  // 9th value is for special token
     _specialCmd = std::atoi(token);
     token = strtok(nullptr, ",");
+    // A leg probe owns the bus: serve battery (fuel gauge, not the servo bus)
+    // and abort only. Anything else would race the probe on the bus.
+    if (_motionLocked && _specialCmd != 1 && _specialCmd != 8) return 0;
     if (_specialCmd == 1){           // Battery
       return 1;
     } else if (_specialCmd == 2){    // Record
@@ -299,8 +322,35 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
     } else if (_specialCmd == 5){    // Clear latched faults and re-enable torque
       recover();
       return 0;
+    } else if (_specialCmd == 6){    // Telemetry: read-only snapshot of all servos
+      return 6;
+    } else if (_specialCmd == 7){    // Leg probe: fields are signed sweep bounds (deg)
+      memcpy(_probeExcursion, fields, sizeof(fields));
+      _probePwm = token != nullptr ? std::atoi(token) : 0;
+      return 7;
+    } else if (_specialCmd == 8){    // Abort a running leg probe
+      return 8;
+    } else if (_specialCmd == 9){    // Output cap (Goal PWM) for normal motion
+      _capPwm = static_cast<int32_t>(fields[0]);
+      return 9;
+    } else if (_specialCmd == 10){   // Head yaw: angle (deg), move time (ms)
+      _headDeg = fields[0];
+      _headMs = token != nullptr ? static_cast<uint32_t>(std::atoi(token)) : 0;
+      return 10;
+    } else if (_specialCmd == 12){   // Position P gain on the leg servos (reply TAG_GAIN)
+      _gainRequest = static_cast<int32_t>(fields[0]);
+      return 12;
+    } else if (_specialCmd == 11){   // Head probe: signed sweep bound (deg), Goal PWM
+      memset(_probeExcursion, 0, sizeof(_probeExcursion));
+      _probeExcursion[0] = fields[0];
+      _probePwm = token != nullptr ? std::atoi(token) : 0;
+      return 11;
+    } else if (_specialCmd != 0){
+      // Unknown command: its fields are not joint angles, so never move.
+      return 0;
     }
   }
+  for (int i = 0; i < index; i++) _posArray[i] = _deg2Dxl(fields[i]);
   if (token != nullptr) {                   // 10th value is vel/acc profiles
     _profile = std::atoi(token);
     token = strtok(nullptr, ",");
