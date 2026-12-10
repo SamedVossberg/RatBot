@@ -81,6 +81,7 @@ void q8Dynamixel::enableTorque(){
 
 void q8Dynamixel::disableTorque(){
   _dxl.torqueOff(BROADCAST_ID);
+  _goalValid = false;
   // A raised table gain never outlives the motion: released legs come back at
   // the default (the GUI's exit, a lost link, setOpMode).
   if (_pGain != P_GAIN_DEFAULT){
@@ -242,6 +243,17 @@ void q8Dynamixel::bulkWrite(int32_t values[8]){
   _bw_infos.is_info_changed = true;
 
   _dxl.bulkWrite(&_bw_infos);
+  _goalValid = true;
+}
+
+void q8Dynamixel::writeDegrees(const float deg[8]){
+  for (int i = 0; i < _idCount; i++) _posArray[i] = _deg2Dxl(deg[i]);
+  bulkWrite(_posArray);
+}
+
+bool q8Dynamixel::lastGoalDeg(float deg[8]) const{
+  for (int i = 0; i < _idCount; i++) deg[i] = (_bw_data_xel[i].goal_position - _zeroOffset) * 360.0f / 4096.0f;
+  return _goalValid;
 }
 
 uint16_t* q8Dynamixel::syncRead(){
@@ -303,13 +315,28 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
     fields[index++] = std::atof(token);
     token = strtok(nullptr, ",");
   }
-  if (token == nullptr && _motionLocked) return 0;
+  if (token == nullptr && (_motionLocked || _joystick)) return 0;
   if (token != nullptr) {                  // 9th value is for special token
     _specialCmd = std::atoi(token);
     token = strtok(nullptr, ",");
     // A leg probe owns the bus: serve battery (fuel gauge, not the servo bus)
     // and abort only. Anything else would race the probe on the bus.
     if (_motionLocked && _specialCmd != 1 && _specialCmd != 8) return 0;
+    if (_specialCmd == 13){          // 3D control: stick x, y, sequence, mode (no reply here)
+      memcpy(_stickFields, fields, sizeof(_stickFields));
+      return 13;
+    }
+    if (_joystick && _specialCmd != 1){
+      // 3D control owns the legs. Only switching torque off gets through (the
+      // GUI's exit): the 11th value, after the profile.
+      if (token != nullptr) token = strtok(nullptr, ",");
+      if (token == nullptr || std::atoi(token) != 0) return 0;
+      _torqueFlag = false;
+      _prevTorqueFlag = false;
+      Serial.println("[ROBOT] Torque off");
+      toggleTorque(0);
+      return 14;
+    }
     if (_specialCmd == 1){           // Battery
       return 1;
     } else if (_specialCmd == 2){    // Record

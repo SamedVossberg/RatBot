@@ -35,6 +35,10 @@ class q8Dynamixel
     static const uint16_t P_GAIN_MAX = 800;
     void moveSingle(int32_t val);
     void bulkWrite(int32_t values[8]);
+    // 3D control (control3d.cpp): goals in wire degrees, and the goals last written, in wire degrees. False before
+    // the first goal and after torque off, when the legs are wherever they fell.
+    void writeDegrees(const float deg[8]);
+    bool lastGoalDeg(float deg[8]) const;
     uint16_t* syncRead();
     void jump();
     uint8_t reportFaults();
@@ -44,6 +48,12 @@ class q8Dynamixel
     // abort requests; every other packet is dropped without touching the bus.
     void lockMotion(bool locked) { _motionLocked = locked; }
     bool motionLocked() const { return _motionLocked; }
+    // While 3D control drives the legs, parseData serves only its stick packets
+    // (13), battery, and a torque-off request (returns 14); every other packet
+    // is dropped without touching the bus.
+    void setJoystick(bool on) { _joystick = on; }
+    // Command 13's fields: stick x, stick y (-1..1), sequence, mode.
+    const float* stickFields() const { return _stickFields; }
     const float* probeExcursion() const { return _probeExcursion; }
     int32_t probePwm() const { return _probePwm; }
     int32_t capPwm() const { return _capPwm; }
@@ -82,6 +92,9 @@ class q8Dynamixel
     bool _prevTorqueFlag = false;
     uint8_t _specialCmd = 0;
     volatile bool _motionLocked = false;
+    volatile bool _joystick = false;
+    float _stickFields[4] = {0};
+    bool _goalValid = false;
     float _probeExcursion[8] = {0};
     int32_t _probePwm = 0;
     int32_t _capPwm = 0;

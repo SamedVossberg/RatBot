@@ -13,6 +13,7 @@
 #include "systemParams.h"
 #include "pinMapping.h"
 #include "macStorage.h"
+#include "control3d.h"
 
 // Initialize global objects
 esp_now_peer_info_t peerInfo;
@@ -29,6 +30,13 @@ QueueHandle_t probeQueue = NULL;
 struct ProbeRequest { float excursion[8]; int32_t pwm; bool head; };
 QueueHandle_t debugQueue = NULL;
 EventGroupHandle_t eventGroup = NULL;
+// The servo bus: 3D control's 5 ms goal writes (control3d.cpp) and the packets
+// handled here must not interleave.
+SemaphoreHandle_t busMutex = NULL;
+struct BusLock {
+  BusLock() { xSemaphoreTake(busMutex, portMAX_DELAY); }
+  ~BusLock() { xSemaphoreGive(busMutex); }
+};
 
 // Robot State
 volatile RobotState robotState = STATE_UNPAIRED;
@@ -121,6 +129,14 @@ void onRecv(const uint8_t* mac, const uint8_t* data, int len) {
 void OnDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {
 }
 
+// 3D control's replies (TAG_JOY), from its own task.
+void sendReply(const uint16_t data[100]) {
+  DataMessage reply;
+  reply.id = 0;
+  memcpy(reply.data, data, sizeof(reply.data));
+  esp_now_send(clientMac, (uint8_t*)&reply, sizeof(reply));
+}
+
 
 // ============================================================================
 // FreeRTOS Tasks (Ranked by Priority)
@@ -180,7 +196,17 @@ void espnowRxTask(void* parameter) {
 
         lastHeartbeatReceived = millis();  // Any DATA also counts as "alive"
         memcpy(&theirMsg, msg.data, sizeof(theirMsg));
+        BusLock bus;  // held until this packet is handled
         uint8_t result = q8.parseData(theirMsg.data);
+        if (result == 13) {
+          control3d::packet(q8.stickFields());
+          continue;
+        }
+        if (result == 14) {
+          // Torque went off while 3D control drove the legs.
+          control3d::torqueOff();
+          continue;
+        }
 
         // myMsg params
         myMsg.id = 0;  // Server ID
@@ -368,8 +394,9 @@ void heartbeatMonitorTask(void* parameter) {
         if (timeSinceLastMsg > HEARTBEAT_TIMEOUT_ROBOT) {
           queuePrint(MSG_DEBUG, "[HEARTBEAT] Timeout detected (%lums since last message)\n", timeSinceLastMsg);
           // A running probe owns the bus; it releases torque itself on abort.
+          control3d::torqueOff();
           if (prober.busy) prober.requestAbort();
-          else q8.toggleTorque(0);   // Disable torque hardware
+          else { BusLock bus; q8.toggleTorque(0); }   // Disable torque hardware
           q8.resetTorqueState();     // Sync internal flag to match disabled state
           unpair();
         }
@@ -496,7 +523,8 @@ void serialOutputTask(void* parameter) {
       char c = Serial.read();
       if (c == 'p') {
         queuePrint(MSG_INFO, "[PAIRING] Force pairing mode requested\n");
-        q8.toggleTorque(0);        // Disable torque hardware
+        control3d::torqueOff();
+        { BusLock bus; q8.toggleTorque(0); }   // Disable torque hardware
         q8.resetTorqueState();     // Sync internal flag to match disabled state
         unpair();
       } else if (c == 'd') {
@@ -523,6 +551,11 @@ void setup() {
   bool initSuccess = true;
 
   // FreeRTOS Initialization
+  busMutex = xSemaphoreCreateMutex();
+  if (busMutex == NULL) {
+    Serial.println("[RTOS] Failed to create bus mutex");
+    initSuccess = false;
+  }
   // Create queues
   rxQueue = xQueueCreate(10, sizeof(ESPNowMessage));
   if (rxQueue == NULL) {
@@ -652,6 +685,9 @@ void setup() {
 
   // Initialize Dynamixel object
   q8.begin();
+
+  // 3D control: the BNO085 on the STEMMA QT port (same I2C bus as the fuel gauge)
+  control3d::begin(q8, busMutex, sendReply);
 }
 
 // Loop does nothing - all work done in FreeRTOS tasks
