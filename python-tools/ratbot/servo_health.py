@@ -91,6 +91,33 @@ def intermittent(detail):
     return Diagnosis('communication', detail, INTERMITTENT)
 
 
+def board_restarted(boot, doing=None):
+    """The robot's board restarted (its one-time boot reply, espnow 'boot').
+
+    ``doing`` is what the GUI had the robot do, e.g. 'jumping', or None while
+    it held a pose. Measured on the robot (2026-12-07): the jumps' push makes
+    the supply collapse and the board restart, by brownout, power-on or a
+    crash; the leg servos lose power with it."""
+    when = f'while {doing}' if doing else 'while it held its pose'
+    reason = boot['reason']
+    if reason in (1, 9):                      # power-on, brownout
+        detail = f"the robot's board lost power and restarted ({boot['reason_text']}) {when}"
+    elif reason in (4, 5, 6, 7):              # crash, watchdogs
+        detail = f"the robot's board crashed and restarted ({boot['reason_text']}) {when}"
+    else:
+        return Diagnosis('state', f"the robot's board restarted ({boot['reason_text']}) {when}",
+                         'Press T to stand up again.')
+    action = ('The batteries could not supply the current the motion drew, so the board lost '
+              'power and the servos with it.')
+    if reason not in (1, 9):
+        action = ('During a motion that is usually a supply dip too short for the brownout '
+                  'detector: ' + action[0].lower() + action[1:])
+    if doing == 'jumping':
+        action += (' J and K draw far more than the two 14500 cells deliver and fail like this '
+                   'even fully charged.')
+    return Diagnosis('power', detail, action + ' Charge the cells, then press T to stand up again.')
+
+
 def check(telemetry, expected=None, ids=LEG_IDS, tolerance=LAG_TOLERANCE):
     """The most serious problem these readings show, or None if they show none.
 

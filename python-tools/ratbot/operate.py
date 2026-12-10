@@ -33,10 +33,15 @@ from recovery import HIGH_JUMP_FILE, HIGH_JUMP_P_GAIN, JUMP_FILE, REAR_FILE, Rec
 from stand_up import StandUp, FULL_PWM, model_angles
 import robot_view
 from startup_flow import StartupFlow
+from imu_view import MOUNT_FLIP, MOUNT_YAW_DEG, RENEW_S, Attitude, ImuStream, mount_rotation
 
 # Pygame config
 SPEED = 200
 res = 0.2
+
+# IMU read-out (I): readings a second while it is on. Off by default, so it adds
+# no radio traffic to walking or jumping unless asked for.
+IMU_RATE = 25
 
 # Jumps on the per-leg legs: key action -> (table file, P gains it may play at, title).
 JUMPS = {'jump': (JUMP_FILE, (TABLE_P_GAIN,), 'Jump'),
@@ -270,6 +275,23 @@ loop_lock.acquire()
 streamer = threading.Thread(target=stream_trot, name='trot frames', daemon=True)
 streamer.start()
 
+imu = None              # imu_view.ImuStream while the read-out is on
+imu_requested = 0.0
+
+def toggle_imu():
+    """I: start or stop the robot's IMU stream and the read-out over the picture."""
+    global imu, imu_requested
+    if imu is None:
+        imu = ImuStream(Attitude(mount_rotation(MOUNT_YAW_DEG, MOUNT_FLIP)))
+        imu_requested = imu.started
+        q8.stream_imu(IMU_RATE)
+        log.info(f"IMU read-out on, {IMU_RATE} readings/s. Press I again to stop it.")
+    else:
+        imu = None
+        q8.stream_imu(0)
+        log.info("IMU read-out off.")
+    control_panel.show_imu(imu)
+
 startup = None
 if args.legs:
     begin_operation(design_for(args.legs))
@@ -325,6 +347,12 @@ while True:
         break
 
     control_panel.handle_mouse(events)
+    if input_handler.keyboard_action_pressed_once('imu', events):
+        toggle_imu()
+    elif imu is not None and time.monotonic() - imu_requested >= RENEW_S:
+        # The robot stops streaming 3 s after the last request.
+        q8.stream_imu(IMU_RATE)
+        imu_requested = time.monotonic()
     calibration.update()
     if not calibration.active:
         # Head: arrows turn it inside its collision limits, Down centres it.
@@ -582,6 +610,10 @@ while True:
     # Drain replies while sitting as well as while operating a gait.
     replies, lines = drain()
     for reply in replies:
+        if reply['kind'] == 'imu':
+            if imu is not None:
+                imu.add(reply, time.monotonic())
+            continue
         if (reply['kind'] == 'telemetry' and fitted_design.per_leg and not q8.torque_on and
                 all(reply['servos'].get(11 + i, {}).get('responding') for i in range(8))):
             # Released legs: the 3D view shows where they actually are.
@@ -594,6 +626,9 @@ while True:
             log.error("Not every leg servo confirmed full output; press X to recover the servos.")
     for line in calibration.reports() + (stand_up.reports() if stand_up is not None else []):
         log.error(line)
+    if imu is not None:
+        imu.trim(time.monotonic())
+        control_panel.show_imu(imu)
     for raw_data in lines:
         if request == "battery" and raw_data and raw_data[0].isdigit():
             log.info(f"Battery: {int(raw_data[0])}%")
@@ -604,6 +639,8 @@ loop_lock.release()
 streamer.join()
 if startup is not None and startup.stage == 'detecting':
     q8.abort_probe()
+if imu is not None:
+    q8.stream_imu(0)
 q8.disable_torque()
 control_panel.close()
 if joystick:

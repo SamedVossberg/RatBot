@@ -1,7 +1,7 @@
 """Getting up after a fall, for the biomimetic (SQuRo) legs (F).
 
-The robot has no IMU, so it cannot tell how it lies. One open-loop motion has to
-work from its back and from either side:
+The GUI does not read the IMU, so it cannot tell how it lies. One open-loop motion
+has to work from its back and from either side:
 
 1. It holds a pose (every crank towards the low end of its travel) for 1.5 s.
    Lying on its side, the robot then rolls onto its back; lying on its back, it

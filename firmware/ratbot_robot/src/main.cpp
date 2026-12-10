@@ -2,13 +2,16 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_now.h>
+#include <esp_system.h>
 #include <Wire.h>
 #include <Dynamixel2Arduino.h>
 #include <MAX17043.h>
+#include <Adafruit_BNO08x.h>
 
 // Q8bot-specific Modules
 #include "q8Dynamixel.h"
 #include "legProbe.h"
+#include "imuLink.h"
 #include "userParams.h"
 #include "systemParams.h"
 #include "pinMapping.h"
@@ -22,6 +25,7 @@ q8Dynamixel             q8(q8dxl);
 LegProbe::Prober<Dynamixel2Arduino> prober(q8dxl);
 bool started = false;  // Track robot start state
 macStorage storage;
+Adafruit_BNO08x         bno;
 
 // FreeRTOS Handles
 QueueHandle_t rxQueue = NULL;
@@ -29,6 +33,37 @@ QueueHandle_t probeQueue = NULL;
 struct ProbeRequest { float excursion[8]; int32_t pwm; bool head; };
 QueueHandle_t debugQueue = NULL;
 EventGroupHandle_t eventGroup = NULL;
+// Wire is shared by the fuel gauge (espnowRxTask) and the IMU (imuTask).
+SemaphoreHandle_t i2cMutex = NULL;
+
+// IMU: the sample is written and read only in imuTask (the SH-2 callback runs
+// inside sh2_service there). The stream settings come from espnowRxTask.
+ImuLink::Sample imuSample;
+uint32_t imuEvents = 0;
+volatile uint16_t imuStreamHz = 0;
+volatile uint32_t imuStreamUntil = 0;
+volatile bool imuPrint = false;
+
+// After a restart the robot tells the controller once why it started (tag
+// TAG_BOOT: esp_reset_reason(), uptime ms), on the first message it receives,
+// so the GUI learns that a motion was cut off. The jumps' push can make the
+// supply collapse and the board restart.
+constexpr uint16_t TAG_BOOT = 61006;    // after ImuLink::TAG_IMU
+bool bootReported = false;
+
+void reportBootOnce() {
+  if (bootReported) return;
+  bootReported = true;
+  DataMessage boot;                     // its own buffer: replies use myMsg
+  boot.id = 0;
+  memset(boot.data, 0, sizeof(boot.data));
+  uint32_t up = millis();
+  boot.data[0] = TAG_BOOT;
+  boot.data[1] = static_cast<uint16_t>(esp_reset_reason());
+  boot.data[2] = up & 0xffff;
+  boot.data[3] = up >> 16;
+  esp_now_send(clientMac, (uint8_t*)&boot, sizeof(boot));
+}
 
 // Robot State
 volatile RobotState robotState = STATE_UNPAIRED;
@@ -85,6 +120,42 @@ void displayReading()
   // Serial.print("Threshold:     "); Serial.print(FuelGauge.getThreshold()); Serial.println("%");
   // Serial.print("Compensation:  0x"); Serial.println(FuelGauge.compensation(), HEX);
   Serial.println();
+}
+
+// SH-2 sensor callback; runs inside sh2_service(), so only in imuTask.
+void onImuEvent(void* cookie, sh2_SensorEvent_t* event) {
+  sh2_SensorValue_t value;
+  if (sh2_decodeSensorEvent(&value, event) != SH2_OK) return;
+  switch (value.sensorId) {
+    case SH2_GAME_ROTATION_VECTOR:
+      imuSample.quat[0] = value.un.gameRotationVector.real;
+      imuSample.quat[1] = value.un.gameRotationVector.i;
+      imuSample.quat[2] = value.un.gameRotationVector.j;
+      imuSample.quat[3] = value.un.gameRotationVector.k;
+      imuSample.accuracy = value.status & 0x03;
+      imuSample.quatMs = millis();
+      break;
+    case SH2_GYROSCOPE_CALIBRATED:
+      imuSample.gyro[0] = value.un.gyroscope.x;
+      imuSample.gyro[1] = value.un.gyroscope.y;
+      imuSample.gyro[2] = value.un.gyroscope.z;
+      break;
+    case SH2_ACCELEROMETER:
+      imuSample.accel[0] = value.un.accelerometer.x;
+      imuSample.accel[1] = value.un.accelerometer.y;
+      imuSample.accel[2] = value.un.accelerometer.z;
+      break;
+    default:
+      return;
+  }
+  ++imuEvents;
+}
+
+// Hold i2cMutex. A reset of the sensor switches its reports off again.
+bool imuEnableReports() {
+  return bno.enableReport(SH2_GAME_ROTATION_VECTOR, ImuLink::REPORT_US) &&
+         bno.enableReport(SH2_GYROSCOPE_CALIBRATED, ImuLink::REPORT_US) &&
+         bno.enableReport(SH2_ACCELEROMETER, ImuLink::REPORT_US);
 }
 
 void addElementToArray(uint16_t*& array, size_t& currentSize, uint16_t newElement) {
@@ -172,6 +243,7 @@ void espnowRxTask(void* parameter) {
 
         // Echo heartbeat back to controller
         esp_now_send(msg.mac, msg.data, msg.len);
+        reportBootOnce();
       }
       // Handle DATA message
       else if (msgType == DATA && paired) {
@@ -179,6 +251,7 @@ void espnowRxTask(void* parameter) {
         if (msg.len < sizeof(CharMessage)) continue;
 
         lastHeartbeatReceived = millis();  // Any DATA also counts as "alive"
+        reportBootOnce();
         memcpy(&theirMsg, msg.data, sizeof(theirMsg));
         uint8_t result = q8.parseData(theirMsg.data);
 
@@ -194,7 +267,9 @@ void espnowRxTask(void* parameter) {
             case 1: {
               // Send battery level
               queuePrint(MSG_DEBUG, "[DATA] Send battery level\n");
+              xSemaphoreTake(i2cMutex, portMAX_DELAY);
               myMsg.data[0] = (uint16_t)FuelGauge.percent();
+              xSemaphoreGive(i2cMutex);
               esp_now_send(clientMac, (uint8_t*)&myMsg, sizeof(myMsg));
               break;
             }
@@ -294,6 +369,15 @@ void espnowRxTask(void* parameter) {
               break;
             }
 
+            case 13: {
+              // IMU stream: imuTask sends TAG_IMU replies at this rate until
+              // the lease runs out, so a host that goes away stops it.
+              uint16_t hz = q8.imuHz();
+              imuStreamHz = hz > ImuLink::MAX_STREAM_HZ ? ImuLink::MAX_STREAM_HZ : hz;
+              imuStreamUntil = millis() + ImuLink::LEASE_MS;
+              break;
+            }
+
             case 3: {
               // Send all recorded data in chunks
               if (rData != nullptr) {
@@ -347,6 +431,97 @@ void probeTask(void* parameter) {
       esp_now_send(clientMac, (uint8_t*)&reply, sizeof(reply));
       queuePrint(MSG_INFO, "[PROBE] Finished with status %u\n", status);
     }
+  }
+}
+
+// FreeRTOS Task: IMU (Priority 2). J9 has no interrupt line, so the BNO085 is
+// polled. Its samples go to the controller while a stream is asked for, and
+// to USB as text while the read-out is on ('i').
+void imuTask(void* parameter) {
+  const uint32_t POLL_MS = 5;
+  const uint32_t SEARCH_MS = 5000;
+  const uint32_t PRINT_MS = 200;
+  DataMessage reply;               // its own buffer: espnowRxTask fills myMsg
+  reply.id = 0;
+  bool found = false, reported = false, silent = false;
+  uint16_t sequence = 0;
+  uint32_t lastSearch = 0, lastEvent = 0, lastSent = 0, lastPrint = 0;
+  bool firstSearch = true;
+
+  while (true) {
+    uint32_t now = millis();
+    if (!found && (firstSearch || now - lastSearch >= SEARCH_MS)) {
+      lastSearch = now;
+      // Probe first: begin_I2C prints to Serial when nothing answers.
+      xSemaphoreTake(i2cMutex, portMAX_DELAY);
+      Wire.beginTransmission(ImuLink::ADDRESS);
+      bool answers = Wire.endTransmission() == 0;
+      if (answers && bno.begin_I2C(ImuLink::ADDRESS, &Wire)) {
+        // Before any report: enabling them already services the sensor.
+        sh2_setSensorCallback(onImuEvent, NULL);
+        found = imuEnableReports();
+      }
+      xSemaphoreGive(i2cMutex);
+      if (found) {
+        queuePrint(MSG_INFO, "[IMU] BNO085 found at 0x%02X\n", ImuLink::ADDRESS);
+        lastEvent = millis();
+      } else if (answers && !reported) {
+        queuePrint(MSG_INFO, "[IMU] BNO085 at 0x%02X did not start; power-cycle if this repeats\n",
+                   ImuLink::ADDRESS);
+        reported = true;
+      } else if (firstSearch) {
+        queuePrint(MSG_INFO, "[IMU] No BNO085 at 0x%02X on J9; looking every 5 s\n", ImuLink::ADDRESS);
+      }
+      firstSearch = false;
+    } else if (found) {
+      xSemaphoreTake(i2cMutex, portMAX_DELAY);
+      // A pass reads one packet; read on while they keep bringing reports.
+      for (int i = 0; i < 4; ++i) {
+        uint32_t before = imuEvents;
+        sh2_service();
+        if (imuEvents == before) break;
+        lastEvent = millis();
+      }
+      if (bno.wasReset()) {
+        imuEnableReports();
+      } else if (millis() - lastEvent > ImuLink::SILENT_MS) {
+        if (!silent) queuePrint(MSG_INFO, "[IMU] No reports for 1 s; asking again\n");
+        silent = true;
+        imuEnableReports();
+        lastEvent = millis();
+      } else {
+        silent = false;
+      }
+      xSemaphoreGive(i2cMutex);
+    }
+
+    now = millis();
+    uint16_t flags = 0;
+    if (found) flags |= ImuLink::FOUND;
+    if (found && now - imuSample.quatMs < ImuLink::STALE_MS) flags |= ImuLink::FRESH;
+
+    uint16_t hz = imuStreamHz;
+    if (hz > 0 && paired && static_cast<int32_t>(imuStreamUntil - now) > 0 && now - lastSent >= 1000 / hz) {
+      lastSent = now;
+      ImuLink::encode(imuSample, flags, sequence++, now, reply.data);
+      esp_now_send(clientMac, (uint8_t*)&reply, sizeof(reply));
+    }
+
+    if (imuPrint && now - lastPrint >= PRINT_MS) {
+      lastPrint = now;
+      if (flags & ImuLink::FRESH) {
+        float rpy[3];
+        ImuLink::rollPitchYaw(imuSample.quat, rpy);
+        const float* a = imuSample.accel;
+        queuePrint(MSG_INFO, "[IMU] roll %6.1f  pitch %6.1f  yaw %6.1f deg  |a| %5.2f m/s2  accuracy %u\n",
+                   rpy[0], rpy[1], rpy[2], sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]),
+                   imuSample.accuracy);
+      } else {
+        queuePrint(MSG_INFO, found ? "[IMU] no recent reports\n" : "[IMU] no sensor\n");
+      }
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(POLL_MS));
   }
 }
 
@@ -502,6 +677,9 @@ void serialOutputTask(void* parameter) {
       } else if (c == 'd') {
         debugMode = !debugMode;
         queuePrint(MSG_INFO, "Debug mode: %s\n", debugMode ? "ON" : "OFF");
+      } else if (c == 'i') {
+        imuPrint = !imuPrint;
+        queuePrint(MSG_INFO, "IMU read-out: %s\n", imuPrint ? "ON" : "OFF");
       }
     }
 #endif
@@ -540,6 +718,12 @@ void setup() {
   eventGroup = xEventGroupCreate();
   if (eventGroup == NULL) {
     Serial.println("[RTOS] Failed to create event group");
+    initSuccess = false;
+  }
+
+  i2cMutex = xSemaphoreCreateMutex();
+  if (i2cMutex == NULL) {
+    Serial.println("[RTOS] Failed to create I2C mutex");
     initSuccess = false;
   }
 
@@ -639,6 +823,10 @@ void setup() {
   }
   esp_now_register_recv_cb(onRecv);  // Set up callback when data is received.
 
+  // I2C: the fuel gauge, and the BNO085 on J9 (SDA D4, SCL D5).
+  Wire.begin();
+  Wire.setClock(ImuLink::I2C_HZ);
+
   // MAX17043 Init
   if (FuelGauge.begin()){
     FuelGauge.reset(); // Reset the device.
@@ -652,6 +840,12 @@ void setup() {
 
   // Initialize Dynamixel object
   q8.begin();
+
+  // IMU task last: it needs Wire, and starting the sensor takes a moment
+  // that should not hold up the servo setup.
+  if (xTaskCreate(imuTask, "IMU", 4096, NULL, 2, NULL) != pdPASS) {
+    Serial.println("[RTOS] Failed to create IMU task");
+  }
 }
 
 // Loop does nothing - all work done in FreeRTOS tasks

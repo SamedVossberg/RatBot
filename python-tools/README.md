@@ -189,8 +189,8 @@ shows forward speed as sideways drift.
 - **Stiffer servos turn faster.** At P800 (×2) the same spin turns at 90 to
   155 deg/s in the model, at up to 3 A per rail. Turning plays at P400; the
   firmware's command 12 (below) could set P800, but check the rails first.
-- **Open loop.** No IMU: the turn rate depends on the floor, and the heading
-  drifts.
+- **Open loop.** The GUI does not read the IMU: the turn rate depends on the
+  floor, and the heading drifts.
 
 The tables are `ratbot/gaits/ratbot_turn_left.json` and `ratbot_turn_right.json`
 (spin at vx 0.0, curve at `CURVE_VX`; `TURN_FILE` in `ratbot/squro_gait.py`).
@@ -202,8 +202,8 @@ and `turn_export.py` (README of `robot/rl`).
 
 Press **F** when the robot lies on its back or on either side. It works after
 **T** (standing or lying down), with the torque released, after a failed stand
-up, and while walking (the trot stops first). The robot has no IMU and cannot
-tell how it lies, so one motion is played from wherever it is:
+up, and while walking (the trot stops first). The GUI does not read the IMU and
+cannot tell how it lies, so one motion is played from wherever it is:
 
 1. The GUI reads the legs, sets full output and arms them where they are, as
    **T** does, then eases them to the first pose (every crank towards the low
@@ -264,7 +264,24 @@ sets 400, and the firmware goes back to 400 by itself whenever torque goes off
 (**Esc**, a lost link) and on **X**. A robot that does not answer the gain
 command (older firmware) does not jump; the log says to flash the firmware.
 
-Simulation results, not yet tried on the robot:
+**On the robot neither jump leaves the floor: the batteries cannot supply the
+push.** Measured 2026-12-07 on a hard floor with fully charged cells (two J and
+two K), streaming the servos' voltage and current from the robot: at the main
+push (about 0.43 s into **J**, 1.1 s into **K**) the robot's board restarts. J
+crashes it (a supply dip too short for the brownout detector); K cuts its supply
+outright (power-on reset, then a brownout reset) and every leg servo loses power
+with it. The frames stop mid-push. Standing alone sags the cells from 4.17 to
+3.63 V. The push needs about 11 to 12 A at 5 V (below); the two protected 14500
+cells (KeepPower P1450C2) are rated 1.9 to 4 A each, depending on the source.
+Capping the servos' current does not help: in the model the jumps drive every leg
+servo into its limit, and at the servos' real stiffness (×0.5) K keeps 88 ms in
+the air at 40 % (5.2 A), 49 ms at 30 % (4.0 A) and 26 ms at 20 % (2.8 A), a hop
+of a few millimetres at most. The jumps need higher-current cells (and then a
+check of the board's 5 V converters). After a restart the robot sends a boot reply
+(tag 61006, the reset reason), and the GUI stops the motion and says the board
+lost power.
+
+Simulation results:
 
 | | J (P 400) | K (P 800) |
 |---|---|---|
@@ -283,9 +300,8 @@ give on landing and a lower front leg touches the floor.
 Before the first jumps:
 
 - **Power.** Each jump draws up to 6 to 7 A per 5 V servo rail in the current
-  model, above 1.2 A for 70 ms (**J**) or 144 ms (**K**). The rails' real limit
-  has not been measured. A rail that sags below 3.5 V makes the servos drop
-  torque mid-jump (Input Voltage Error; **X** recovers it).
+  model, above 1.2 A for 70 ms (**J**) or 144 ms (**K**). The stock cells cannot
+  supply that (above): the robot's board restarts at the push.
 - Hang the robot and play the jump in the air first. Then try **J** before **K**
   on a hard floor, and catch the robot by hand the first few times.
 - Keep hands clear: the legs push hard and fast.
@@ -349,6 +365,54 @@ Run the hardware-free geometry, input, image and GUI tests:
 ```bash
 venv/bin/python -m unittest discover -s . -p 'test_*.py' -v
 ```
+
+### IMU read-out (BNO085)
+
+An Adafruit BNO085 plugs into the PCB's 4-pin JST-SH socket (J9) with a
+STEMMA QT cable, mode pins left as they come. J9 is I2C (SDA D4, SCL D5),
+shared with the fuel gauge; the XIAO's UART pins drive the servo bus. The
+sensor answers at 0x4A.
+
+The robot firmware polls it at 50 Hz for the game rotation vector (attitude
+against gravity, no magnetometer, which the servo motors would disturb), the
+calibrated gyro and the accelerometer, and sends them while asked to (special
+command 13, reply tag 61005, layout in
+`firmware/ratbot_robot/include/imuLink.h`). The robot stops sending 3 s after
+the last request. The controller firmware is unchanged. With the GUI closed:
+
+```bash
+venv/bin/python ratbot/imu_view.py               # or name the controller port
+```
+
+The window shows the 3D model turned as the IMU reads, held above the floor,
+roll, pitch and yaw over the last 10 s, the rate and the angular rate and
+acceleration. Roll + lowers the right side, pitch + lowers the nose, yaw + turns
+it left; yaw starts at 0 and drifts slowly. **L** takes the robot's present pose
+as level (for a sensor that is not quite flat), **R** undoes it. If the sensor
+is not mounted with its x arrow to the nose and the chip up, give
+`--mount-yaw` (degrees from the nose to its x arrow, counting left) and
+`--flip`, or set `MOUNT_YAW_DEG` and `MOUNT_FLIP` in `ratbot/imu_view.py`
+once, for both the viewer and the GUI. The viewer needs the controller's port,
+so it cannot run beside the GUI.
+
+In the control GUI, **I** turns the IMU read-out on and off. Off is the
+default, so walking and jumping carry no IMU traffic. While it is on, the
+robot sends 25 readings a second. Roll, pitch and yaw show above the picture's
+right edge, and the 3D model's body takes the measured attitude, held above
+the floor, with the legs as last sent.
+
+Without the controller, plug the robot in by USB, open a serial monitor at
+115200 baud and send `i`: the robot prints roll, pitch and yaw in the sensor's
+axes five times a second. At start-up it prints `[IMU] BNO085 found at 0x4A`,
+or that none answered (it looks again every 5 s).
+
+The BNO08x stretches the I2C clock in ways the ESP32 family handles badly;
+Adafruit recommends UART or SPI for the ESP32 and ESP32-S3. The robot runs the
+bus at 100 kHz, and core 2.0.17 already sets the ESP32-C3's longest
+clock-stretch timeout. If readings stop, the robot asks the sensor for them
+again after 1 s. If they keep stopping, the fallback is the UART-RVC mode,
+which needs the breakout's P0 pin high and its SDA (then TX) wired to a free
+XIAO pin.
 
 ## Building a Single Executable from Source
 

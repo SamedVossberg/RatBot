@@ -28,8 +28,8 @@ F gets the robot up after a fall (recovery.py): the legs are read as for T,
 torque comes on at that pose, every joint eases straight to the get-up motion's
 first frame (own branch and clear of the change points all the way), the motion
 plays by the clock, and from its last frame, the CAD stance, the robot rises to
-the standing pose as after T. Without an IMU the GUI cannot see whether the
-robot got up: the read-back only shows that every joint got where it was sent.
+the standing pose as after T. The GUI does not read the IMU, so it cannot see
+whether the robot got up: the read-back only shows that every joint got where it was sent.
 
 U rears from standing (recovery.REAR_FILE): the legs ease from the pose they
 hold to the table's first frame, play it up to its hold frame and stay there,
@@ -42,6 +42,12 @@ before anything moves every leg servo must confirm that gain (firmware special
 command 12), and after the last frame the default, 400, is set and confirmed
 again before the rise. A failure sets 400 as well, and the firmware itself goes
 back to 400 whenever torque goes off.
+
+After a restart the robot's board sends one boot reply with the reason. A
+restart during a motion stops it with a power diagnosis: the jumps' push makes
+the supply collapse and the board restart (measured on the robot), and the
+servos lose power with it. One within RESTART_WINDOW_S after a failure becomes
+that failure's diagnosis, since a lost reply is often the restart itself.
 """
 
 import math
@@ -49,7 +55,7 @@ import time
 from collections import deque
 
 from leg_detection import near_change_point
-from servo_health import Diagnosis, check, intermittent, no_answer
+from servo_health import Diagnosis, board_restarted, check, intermittent, no_answer
 from squro_gait import LEGS, STAND_DEPTH, STAND_REACH_FRONT, STAND_REACH_HIND, TABLE_P_GAIN, TABLE_SEND_MS
 
 FULL_PWM = 885             # Goal PWM, 100 % duty
@@ -66,6 +72,7 @@ MAX_STEP_DEG = 12.0
 MIN_CLEARANCE = 2.0        # mm between elbow/knee and the floor
 START_TOLERANCE = 5.0      # deg between a measured joint and its IK solution
 REPLY_TIMEOUT = 1.5
+RESTART_WINDOW_S = 5.0     # a boot reply this soon after a failure explains it
 
 
 def _ids(ids):
@@ -185,15 +192,20 @@ class StandUp:
         self._sent = -math.inf
         self._gain = TABLE_P_GAIN      # servo P gain last asked of the robot
         self._after_gain = None
+        self._gain_answered = False    # the robot has answered a P gain command
+        self._failed_at = -math.inf
+        self._failed_doing = None      # what was running when it failed (see _activity)
 
     # --- control ---------------------------------------------------------
     def toggle(self):
         """T: stand up from rest, or lie down from standing."""
         if self.stage in ('released', 'crouched', 'failed'):
             self._table = None
+            self._doing = 'Standing up'
             self._measure()
             return True
         if self.stage == 'standing':
+            self._doing = 'Lying down'
             waypoints, error = plan_motion(self.design, self._commanded, CROUCH_DEPTH)
             if error:
                 return self._fail(error, Diagnosis('pose', error, 'Stand the robot up again '
@@ -269,6 +281,10 @@ class StandUp:
 
     def feed(self, reply):
         """Take a robot reply; returns the reason if it stopped the sequence."""
+        if reply['kind'] == 'boot':
+            return self._board_restarted(reply)
+        if reply['kind'] == 'gain':
+            self._gain_answered = True
         if reply['kind'] == 'telemetry' and self.stage == 'measuring':
             return self._begin_rise(reply)
         elif reply['kind'] == 'telemetry' and self.stage == 'checking':
@@ -307,10 +323,14 @@ class StandUp:
     def update(self):
         now = self.clock()
         if self.stage == 'gaining' and now > self._deadline:
+            if self._gain_answered:
+                action = ('The robot answered it earlier, so its firmware has the command: a reply '
+                          'was lost or the robot restarted. Press T to stand up again.')
+            else:
+                action = ('The high jump (K) needs the robot firmware from this branch (special '
+                          'command 12): flash it, or check the link.')
             return self._fail(f'the robot did not confirm P gain {self._gain}', Diagnosis(
-                'communication', 'no reply to the P gain command',
-                'The high jump (K) needs the robot firmware from this branch (special command 12): '
-                'flash it, or check the link.'))
+                'communication', 'no reply to the P gain command', action))
         if self.stage in ('measuring', 'capping', 'checking') and now > self._deadline:
             return self._fail('no reply from the robot', no_answer())
         if self._diagnosing and now > self._deadline:
@@ -432,8 +452,29 @@ class StandUp:
         self._after_gain = then
         self._deadline = self.clock() + REPLY_TIMEOUT
 
+    def _activity(self):
+        """What the robot was doing, as 'jumping', 'standing up', ...; None while it held a pose."""
+        if self.stage in ('released', 'failed', 'standing', 'crouched', 'reared'):
+            return None
+        return self._doing.lower()
+
+    def _board_restarted(self, boot):
+        """The robot's board restarted: whatever it did stopped part-way, and
+        the servos may have lost power with it."""
+        if self.stage == 'released':
+            return None
+        if self.stage == 'failed':
+            if self.clock() - self._failed_at < RESTART_WINDOW_S:
+                self._diagnosing = False
+                self._diagnosed(board_restarted(boot, self._failed_doing))
+            return None
+        return self._fail(f"the robot's board restarted ({boot['reason_text']})",
+                          board_restarted(boot, self._activity()))
+
     def _fail(self, reason, diagnosis=None):
         """Stop. Without a diagnosis, read the servos back for one."""
+        self._failed_doing = self._activity()
+        self._failed_at = self.clock()
         self.stage = 'failed'
         self.error = reason
         self._steps.clear()

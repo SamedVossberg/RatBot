@@ -307,9 +307,9 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
   if (token != nullptr) {                  // 9th value is for special token
     _specialCmd = std::atoi(token);
     token = strtok(nullptr, ",");
-    // A leg probe owns the bus: serve battery (fuel gauge, not the servo bus)
+    // A leg probe owns the bus: serve battery and IMU (I2C, not the servo bus)
     // and abort only. Anything else would race the probe on the bus.
-    if (_motionLocked && _specialCmd != 1 && _specialCmd != 8) return 0;
+    if (_motionLocked && _specialCmd != 1 && _specialCmd != 8 && _specialCmd != 13) return 0;
     if (_specialCmd == 1){           // Battery
       return 1;
     } else if (_specialCmd == 2){    // Record
@@ -345,6 +345,9 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
       _probeExcursion[0] = fields[0];
       _probePwm = token != nullptr ? std::atoi(token) : 0;
       return 11;
+    } else if (_specialCmd == 13){   // IMU stream: rate (Hz), 0 stops it (reply TAG_IMU)
+      _imuHz = fields[0] <= 0 ? 0 : fields[0] >= 1000 ? 1000 : static_cast<uint16_t>(fields[0] + 0.5f);
+      return 13;
     } else if (_specialCmd != 0){
       // Unknown command: its fields are not joint angles, so never move.
       return 0;

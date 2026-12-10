@@ -1,4 +1,5 @@
 """Keyboard/joystick reference and the selected gait's illustration."""
+import time
 from pathlib import Path
 import pygame
 import eth_theme as eth
@@ -43,6 +44,7 @@ class ControlPanel:
         self.robot_view = None
         self._drag = None
         self._last_click = -1.0
+        self.imu = None
 
     def _load(self, design_key):
         """Pictures for one leg design, cached so a swap back is instant."""
@@ -104,6 +106,13 @@ class ControlPanel:
         if view is not None:
             view.measured(positions)
 
+    def show_imu(self, stream):
+        """The IMU read-out (an imu_view.ImuStream), or None when it is off.
+        While it has a reading, the 3D view's body takes the measured attitude."""
+        self.imu = stream
+        if self.robot_view is not None:
+            self.robot_view.attitude(stream.body if stream is not None else None)
+
     def handle_mouse(self, events):
         """Drag on the 3D view to turn it, scroll to zoom, double-click to reset."""
         view = self.robot_view
@@ -160,6 +169,7 @@ class ControlPanel:
                        ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
                        ('swap_head', 'Swap head left/right'), ('change_legs', 'Change legs'),
+                       ('imu', 'IMU read-out on / off'),
                        ('battery', 'Battery level'), ('exit', 'Exit / release torque')]
         elif joystick:
             rows = [('Stick', 'Move / turn'), head_row]
@@ -173,10 +183,10 @@ class ControlPanel:
                 ('reset', 'Reset gait'), ('greet', 'Greet'), ('jump', 'Jump'),
                 ('battery', 'Battery level'), ('show_range', 'Show range'),
                 ('record', 'Record movement'), ('centre_head', 'Centre head'),
-                ('exit', 'Exit / release torque'),
+                ('imu', 'IMU read-out on / off'), ('exit', 'Exit / release torque'),
             ]
         for action, description in actions:
-            keyboard_only = ('sit', 'rear', 'exit', 'stand', 'get_up', 'centre_head', 'swap_head')
+            keyboard_only = ('sit', 'rear', 'exit', 'stand', 'get_up', 'centre_head', 'swap_head', 'imu')
             if (joystick and action not in keyboard_only) and walks:
                 button = (mapping or {}).get('actions', {}).get(action)
                 if button is None:
@@ -200,6 +210,7 @@ class ControlPanel:
 
     def draw(self, window, gait, pose, calibration=None, startup=None, head=None, trot=None):
         self._head(window, head, startup)
+        self._imu_line(window, startup)
         self._trot = trot
         if startup is not None and startup.active:
             return self._draw_startup(window, startup)
@@ -261,6 +272,22 @@ class ControlPanel:
         colour = eth.TEXT_SECONDARY if head.measured else eth.LOG_WARNING
         self._text(window, head.label(), 20, colour, (444, 128))
 
+    def _imu_line(self, window, startup):
+        """Roll, pitch and yaw above the picture's right edge while I is on."""
+        stream = self.imu
+        if stream is None or (startup is not None and startup.active):
+            return
+        now = time.monotonic()
+        if stream.live(now):
+            roll, pitch, yaw = stream.angles
+            text = (f'IMU  roll {roll:+.1f}\u00b0  pitch {pitch:+.1f}\u00b0  yaw {yaw:+.0f}\u00b0  '
+                    f'{stream.rate()}/s')
+            colour = eth.TEXT_SECONDARY
+        else:
+            text, colour = f'IMU  {stream.status(now, stream.started)}', eth.LOG_WARNING
+        width = self.fonts[20].size(text)[0]
+        self._text(window, text, 20, colour, (PICTURE.right - 4 - width, 128))
+
     def _draw_stand_mode(self, window, design, pose, head=None):
         self.active_preview = 'STANDING'
         window.blit(self.controls, (20, 158))
@@ -312,8 +339,10 @@ class ControlPanel:
             title = STAGE_TITLES.get(stage, 'Standing')
         self._text(window, 'MUJOCO MODEL', 18, eth.ACCENT, (x + 28, y + 23))
         self._text(window, title, 44, eth.TEXT_PRIMARY, (x + 28, y + 47))
-        self._text(window, 'The simulation model from Fusion, in the pose last sent to the robot.',
-                   23, eth.TEXT_SECONDARY, (x + 28, y + 95))
+        subtitle = ('The legs as last sent; the body turned as the IMU reads (I).'
+                    if self.imu is not None and self.imu.body is not None else
+                    'The simulation model from Fusion, in the pose last sent to the robot.')
+        self._text(window, subtitle, 23, eth.TEXT_SECONDARY, (x + 28, y + 95))
         self._text(window, design.title.upper() + ' LEG', 18, eth.TEXT_MUTED, (x + 628, y + 23))
         self._text(window, 'Drag to turn  /  scroll to zoom  /  double-click to reset', 18,
                    eth.TEXT_MUTED, (x + 28, y + PICTURE.height - 30))

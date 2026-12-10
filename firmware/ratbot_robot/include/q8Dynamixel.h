@@ -40,8 +40,8 @@ class q8Dynamixel
     uint8_t reportFaults();
     void recover();
     uint8_t parseData(const char* myData);
-    // While a leg probe owns the servo bus, parseData serves only battery and
-    // abort requests; every other packet is dropped without touching the bus.
+    // While a leg probe owns the servo bus, parseData serves only battery, IMU
+    // and abort requests; every other packet is dropped without touching the bus.
     void lockMotion(bool locked) { _motionLocked = locked; }
     bool motionLocked() const { return _motionLocked; }
     const float* probeExcursion() const { return _probeExcursion; }
@@ -51,6 +51,7 @@ class q8Dynamixel
     uint16_t pGain() const { return _pGain; }
     float headDeg() const { return _headDeg; }
     uint32_t headMs() const { return _headMs; }
+    uint16_t imuHz() const { return _imuHz; }
 
   private:
     Dynamixel2Arduino& _dxl; // Member variable to store the object of Dynamixel2Arduino
@@ -89,6 +90,7 @@ class q8Dynamixel
     uint16_t _pGain = P_GAIN_DEFAULT;
     float _headDeg = 0;
     uint32_t _headMs = 0;
+    uint16_t _imuHz = 0;
     int32_t _deg2Dxl(float deg);
     float _dxl2Deg(int32_t dxlRaw);
     void expandArrays();

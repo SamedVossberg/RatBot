@@ -42,6 +42,7 @@ KEYBOARD_MAPPING = {
         'centre_head': pygame.K_DOWN,
         'swap_head': pygame.K_y,
         'recover': pygame.K_x,
+        'imu': pygame.K_i,
     }
 }
 

@@ -76,6 +76,11 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(espnow.decode_reply([espnow.TAG_GAIN, 800, 0xFF] + [0] * 97),
                          {'kind': 'gain', 'gain': 800, 'confirmed': 0xFF})
 
+    def test_boot_reply(self):
+        self.assertEqual(espnow.decode_reply([espnow.TAG_BOOT, 9, 0x2345, 0x1] + [0] * 96),
+                         {'kind': 'boot', 'reason': 9, 'reason_text': 'brownout', 'uptime_ms': 0x12345})
+        self.assertEqual(espnow.decode_reply([espnow.TAG_BOOT, 4, 0, 0] + [0] * 96)['reason_text'], 'crash')
+
 
 def _drive(sequence, robot, clock, seconds, dt=0.005):
     for _ in range(round(seconds / dt)):
@@ -144,6 +149,57 @@ class SequenceTests(unittest.TestCase):
         self.assertIn('servo ID 14', sequence.error)
         self.assertEqual(robot.moves[start:], [])
         self.assertEqual([g for g, _ in robot.gains], [800, 400])
+
+    def test_a_board_restart_mid_jump_stops_it_with_a_power_diagnosis(self):
+        # On the robot the push of K made the board restart (power-on, then brownout).
+        robot = GainRobot(list(RESTING))
+        sequence, clock = _standing(robot)
+        self.assertTrue(sequence.jump(HIGH))
+        _drive(sequence, robot, clock, 1.5)
+        self.assertEqual(sequence.stage, 'recovering')
+        robot.replies.append(espnow.decode_reply([espnow.TAG_BOOT, 1, 40, 0]))
+        _drive(sequence, robot, clock, 0.01)
+        self.assertEqual(sequence.stage, 'failed')
+        self.assertIn('restarted (power-on)', sequence.error)
+        self.assertEqual(sequence.diagnosis.category, 'power')
+        self.assertIn('lost power and restarted (power-on) while jumping', sequence.diagnosis.text())
+        self.assertIn('J and K draw far more', sequence.diagnosis.text())
+        sent = len(robot.moves)
+        _drive(sequence, robot, clock, 1.0)
+        self.assertEqual(len(robot.moves), sent, 'frames went on after the restart')
+        self.assertEqual(robot.gains[-1][0], 400)
+
+    def test_a_restart_soon_after_a_lost_gain_reply_becomes_the_diagnosis(self):
+        class Rebooting(GainRobot):
+            """Confirms 800; the board is restarting when 400 is asked for."""
+            def set_p_gain(self, gain):
+                self.gain_confirm = 0xFF if gain == 800 else None
+                super().set_p_gain(gain)
+
+        robot = Rebooting(list(RESTING))
+        sequence, clock = _standing(robot)
+        self.assertTrue(sequence.jump(HIGH))
+        _drive(sequence, robot, clock, HIGH.duration_s + 3.0)
+        self.assertEqual(sequence.stage, 'failed')
+        self.assertIn('P gain 400', sequence.error)
+        self.assertIn('answered it earlier', sequence.diagnosis.text())   # 800 came back, so it has command 12
+        self.assertNotIn('flash', sequence.diagnosis.text())
+        robot.replies.append(espnow.decode_reply([espnow.TAG_BOOT, 9, 900, 0]))
+        _drive(sequence, robot, clock, 0.01)
+        self.assertEqual(sequence.diagnosis.category, 'power')
+        self.assertIn('(brownout) while jumping', sequence.diagnosis.text())
+        # Long after a failure a restart is something else (the battery switched off and on).
+        _drive(sequence, robot, clock, su.RESTART_WINDOW_S + 1.0)
+        diagnosis = sequence.diagnosis
+        robot.replies.append(espnow.decode_reply([espnow.TAG_BOOT, 1, 50, 0]))
+        _drive(sequence, robot, clock, 0.01)
+        self.assertIs(sequence.diagnosis, diagnosis)
+
+    def test_a_restart_with_the_legs_released_is_not_a_failure(self):
+        robot = GainRobot(list(RESTING))
+        sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: 0.0)
+        self.assertIsNone(sequence.feed(espnow.decode_reply([espnow.TAG_BOOT, 1, 30, 0])))
+        self.assertEqual((sequence.stage, sequence.reports()), ('released', []))
 
     def test_jumps_only_from_standing(self):
         robot = GainRobot(list(RESTING))

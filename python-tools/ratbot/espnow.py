@@ -17,7 +17,25 @@ TAG_TELEMETRY = 61001
 TAG_PROBE = 61002
 TAG_CAP = 61003
 TAG_GAIN = 61004
-TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP, TAG_GAIN)
+TAG_IMU = 61005
+TAG_BOOT = 61006
+TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP, TAG_GAIN, TAG_IMU, TAG_BOOT)
+
+# Why the robot's board last started (ESP-IDF esp_reset_reason_t), in its
+# one-time TAG_BOOT reply after a restart (firmware/ratbot_robot main.cpp).
+RESET_REASONS = {
+    1: 'power-on', 3: 'software restart', 4: 'crash', 5: 'interrupt watchdog',
+    6: 'task watchdog', 7: 'watchdog', 9: 'brownout',
+}
+# Reasons that mean the board's supply dipped or failed. A crash can be one
+# too: a dip too short for the brownout detector corrupts flash reads.
+POWER_RESETS = (1, 9)
+
+# IMU reply scaling, matching firmware/ratbot_robot/include/imuLink.h.
+IMU_QUAT_SCALE = 16384.0
+IMU_GYRO_SCALE = 1000.0     # rad/s
+IMU_ACCEL_SCALE = 100.0     # m/s^2
+IMU_REPLY_LENGTH = 17
 
 # Probe outcomes, matching firmware/ratbot_robot/include/legProbe.h.
 REASONS = {0: 'none', 1: 'contact', 2: 'overcurrent', 3: 'bound', 4: 'held'}
@@ -84,6 +102,23 @@ def decode_reply(values):
                 'status_text': STATUSES.get(values[1], 'unknown status'), 'joints': joints}
     if values[0] == TAG_GAIN:
         return {'kind': 'gain', 'gain': values[1], 'confirmed': values[2]}
+    if values[0] == TAG_IMU:
+        if len(values) < IMU_REPLY_LENGTH:
+            return None
+
+        def scaled(first, count, scale):
+            return tuple((v - 32768) / scale for v in values[first:first + count])
+        # All three in the sensor's own axes; the attitude is world (z up,
+        # heading where it started) from sensor, as w x y z.
+        return {'kind': 'imu', 'found': bool(values[1] & 1), 'fresh': bool(values[1] & 2),
+                'sequence': values[2], 'quat': scaled(3, 4, IMU_QUAT_SCALE),
+                'gyro': scaled(7, 3, IMU_GYRO_SCALE), 'accel': scaled(10, 3, IMU_ACCEL_SCALE),
+                'accuracy': values[13], 'age_ms': values[14],
+                'robot_ms': values[15] | values[16] << 16}
+    if values[0] == TAG_BOOT:
+        return {'kind': 'boot', 'reason': values[1],
+                'reason_text': RESET_REASONS.get(values[1], f'reset reason {values[1]}'),
+                'uptime_ms': values[2] | values[3] << 16}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:
@@ -179,6 +214,15 @@ class q8_espnow:
         """Position P gain on IDs 11-18, 400 to 800 (reply TAG_GAIN). Kept until
         set again; torque off and X (recover) go back to 400."""
         self.serialHandler.write(f"{int(gain)},0,0,0,0,0,0,0,12,0,{int(self.torque_on)};".encode())
+        return True
+
+    def stream_imu(self, hz):
+        """IMU replies (TAG_IMU) at ``hz``, at most 50; 0 stops them.
+
+        The robot stops on its own 3 s after the last request, so a listener
+        repeats this about once a second for as long as it wants them.
+        """
+        self.serialHandler.write(f"{int(hz)},0,0,0,0,0,0,0,13,0,{int(self.torque_on)};".encode())
         return True
 
     def set_turn_offsets(self, present_deg, model_deg):

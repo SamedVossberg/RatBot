@@ -16,7 +16,8 @@ frame shows the eight leg angles last sent to the robot and the head angle:
 
 A new command is reached over its move time with the servos' time-based
 profile, so the picture moves the way the robot is told to. Telemetry, when
-there is some, puts the measured angles on the model instead.
+there is some, puts the measured angles on the model instead. An attitude,
+from the IMU, turns the body that way instead, held clear of the floor.
 
 Rendering takes 5 to 15 ms a frame, so it runs on its own thread at 30 frames
 a second, and the control loop only picks up finished frames. The model is
@@ -48,6 +49,7 @@ PITCH_LIMIT = math.radians(20)       # body tilt shown at most
 # Default camera: front right, a little above, the nose towards the right.
 CAMERA = {'azimuth': 128.0, 'elevation': -16.0, 'distance': 0.31}
 LOOP_TOLERANCE = 1e-5                # m, loop pin residual Rig accepts
+FLOAT_GAP = 0.01                     # m between the floor and a turned body's reach
 
 
 def available():
@@ -158,6 +160,7 @@ class Rig:
         self.head = (head_adr, 1.0 if head_axis[2] > 0 else -1.0)
         free = next(j for j in range(model.njnt) if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE)
         self.base = int(model.jnt_qposadr[free])
+        self.base_body = int(model.jnt_bodyid[free])
         self._check_loops(data)
 
     def leg_qpos(self, qpos, angles):
@@ -188,15 +191,27 @@ class Rig:
         height = max(x * math.sin(pitch) + d * math.cos(pitch) for x, d in (front, hind))
         return height / 1000.0, pitch
 
-    def qpos(self, angles, head_deg=0.0):
+    def qpos(self, angles, head_deg=0.0, attitude=None):
+        """With an attitude (w x y z, world from body) the body takes it, at
+        height 0; ``reach`` gives the height that keeps it off the floor."""
         qpos = self.model.qpos0.copy()
         self.leg_qpos(qpos, angles)
-        height, pitch = self.body_pose(angles)
-        qpos[self.base: self.base + 3] = (0.0, 0.0, height)
-        qpos[self.base + 3: self.base + 7] = (math.cos(pitch / 2), 0.0, math.sin(pitch / 2), 0.0)
+        if attitude is None:
+            height, pitch = self.body_pose(angles)
+            qpos[self.base: self.base + 3] = (0.0, 0.0, height)
+            qpos[self.base + 3: self.base + 7] = (math.cos(pitch / 2), 0.0, math.sin(pitch / 2), 0.0)
+        else:
+            qpos[self.base: self.base + 3] = 0.0
+            qpos[self.base + 3: self.base + 7] = np.asarray(attitude, dtype=float) / np.linalg.norm(attitude)
         adr, sign = self.head
         qpos[adr] = sign * math.radians(head_deg)
         return qpos
+
+    def reach(self, data):
+        """Farthest any part reaches from the base origin, in m, after kinematics."""
+        robot = self.model.geom_bodyid != 0          # the floor belongs to the world
+        gaps = np.linalg.norm(data.geom_xpos[robot] - data.xpos[self.base_body], axis=1)
+        return float(np.max(gaps + self.model.geom_rbound[robot]))
 
     def loop_residual(self, data):
         """Largest gap between the two halves of any loop pin, in m."""
@@ -295,6 +310,7 @@ class RobotView:
         self._legs = Motion(self.rest_pose(design))
         self._head = Motion([0.0])
         self._head_sign = 1.0
+        self._attitude = None
         self.camera = dict(CAMERA)
         self._pixels = None
         self._frame_id = 0
@@ -357,6 +373,12 @@ class RobotView:
         with self._lock:
             if head.angle != self._head.target[0]:
                 self._head.go([float(head.angle)], MOVE_MS, self.clock())
+
+    def attitude(self, quat):
+        """Turn the body to ``quat`` (w x y z, world from body), or back to
+        standing on its feet with None. Shown from the next frame."""
+        with self._lock:
+            self._attitude = None if quat is None else tuple(float(q) for q in quat)
 
     def orbit(self, dx, dy):
         self.camera['azimuth'] = (self.camera['azimuth'] - dx * 0.4) % 360.0
@@ -426,9 +448,17 @@ class RobotView:
             while not self._stop.is_set():
                 started = time.monotonic()
                 angles, head = self.pose()
-                data.qpos[:] = rig.qpos(angles, head)
+                with self._lock:
+                    attitude = self._attitude
+                data.qpos[:] = rig.qpos(angles, head, attitude)
                 mujoco.mj_kinematics(model, data)
-                camera.lookat[:] = (0.0, 0.0, data.qpos[rig.base + 2] * 0.55)
+                if attitude is None:
+                    camera.lookat[:] = (0.0, 0.0, data.qpos[rig.base + 2] * 0.55)
+                else:
+                    # Held up by its own reach, so it can turn any way above the floor.
+                    data.qpos[rig.base + 2] = rig.reach(data) + FLOAT_GAP
+                    mujoco.mj_kinematics(model, data)
+                    camera.lookat[:] = data.xpos[rig.base_body]
                 camera.azimuth = self.camera['azimuth']
                 camera.elevation = self.camera['elevation']
                 camera.distance = self.camera['distance']
