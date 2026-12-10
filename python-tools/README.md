@@ -304,6 +304,83 @@ made on the full MuJoCo model in `robot/rl` (`Rat-Jump-Ref-Flat`,
 table, **K** a policy trained on top of one. `test_jump.py` checks the gain
 handshake, both keys and both jumps on `gait_sim.py`.
 
+### 3D control: walking on the stick with the IMU (biomimetic legs)
+
+Press **I** (Xbox: right bumper) while standing. The robot eases from the
+standing pose into its gait in 0.5 s and then walks and steers from the left
+stick: push forward to walk (up to 0.6 m/s), back to walk backward (up to
+0.25 m/s), sideways to turn (up to 1 rad/s, a pivot with the stick centred
+vertically, an arc otherwise). Centre the stick once after the ease; until
+then the robot treads in place. **I** again slows it to a stop and the GUI
+eases the legs back to the standing pose. Without a joystick, W/S and A/D push
+the stick halfway (about 0.22 m/s and 0.37 rad/s). Pressing **I** while not
+standing reads the IMU once and logs its gravity and gyro readings without
+moving anything.
+
+The walking policy runs on the robot, not the laptop: every 20 ms the robot's
+BNO085 gyro and gravity and the latest stick go through an 18-64-64-8 network
+in fixed point (the ESP32-C3 has no FPU; the status replies carry the time it
+takes, not yet measured on the robot), and every 5 ms
+the eight leg goals go out at P gain 400 with the servos' profile off. The
+laptop only sends the raw stick at 50 Hz (special command 13); the robot
+applies the deadzone, the curve and the slew limits itself. It stops by itself:
+
+| Event | What the robot does |
+|---|---|
+| **I**, or no stick for 1 s | Slows to a stop, treading in place, then hands the legs back |
+| Stick older than 150 ms | Treats it as centred; it counts again once centred |
+| IMU silent for 50 ms | Slows to a stop |
+| Tilted past 60° | Stops at once and holds the last goal; **F** gets it up |
+| Torque off (**Esc**, a lost link) | Stops at once |
+
+It refuses to start, and the log says why, when torque is off, a leg probe is
+running, no BNO085 answers, the IMU is silent, the robot is tilted more than
+32°, or the legs have no commanded pose.
+
+Simulation results of the deployed policy (`robot/rl`, `Rat-Joystick-IMU`,
+run `2026-12-10_11-14-02_joystick_imu_gpu1`, update 3750; 672 episodes on
+the silicone model), not yet tried on the robot:
+
+| | |
+|---|---|
+| Top speed (0.6 m/s asked) | 0.51 m/s |
+| Yaw achieved over asked: arcs, pivots | 0.80, 0.78 |
+| Turn response, p95 | 0.52 s |
+| Reverse speed ratio | 0.91 |
+| Uphill, 5° / 10°: speed ratio | 0.93 / 0.92 |
+| Downhill, 5° / 10°: speed ratio | 1.07 / 1.16 |
+| Falls | 6 of 672, 3 of them uphill at 10° |
+
+**Hardware.** An Adafruit BNO085 breakout (4754) on the frame under the IMU
+cover, on the I2C bus the fuel gauge uses (STEMMA QT / Qwiic cable), at
+address 0x4A (0x4B also works). The firmware turns its axes into the robot's
+(chip x = robot left, chip y = robot back). Check that before the first walk:
+press **I** with the robot lying flat, then with the nose tipped down. Flat,
+gravity reads about (0, 0, −1); nose down, its first value goes positive; left
+side down, its second value goes positive. Spinning the robot left on the spot
+gives a positive third gyro value. If a sign is wrong, fix `toBody` in
+`firmware/ratbot_robot/src/control3d.cpp` before walking.
+
+**Firmware.** Flash `firmware/ratbot_robot` (both the robot and the dongle
+firmware build with the espressif32 6.x platform, pinned in `platformio.ini`;
+the dongle needs no change). A robot with older firmware does not answer; the
+log then says to flash it. The BNO085 stretches the I2C clock, which ESP32
+chips are known to handle badly; if the IMU check fails or the robot reports
+the IMU silent, the BNO085's UART-SHTP or SPI mode is the fallback.
+
+The network and its tables live in `firmware/ratbot_robot/include/joystickPolicy.h`,
+generated from the exported policy:
+
+```bash
+cd firmware/ratbot_robot
+python tools/joystick_header.py policy/joystick_policy.npz   # writes the header and test_host/joystickGolden.h
+c++ -std=c++17 -O2 -I include -I test_host test_host/test_joystick.cpp -o /tmp/q8-joystick && /tmp/q8-joystick
+```
+
+The host test replays 300 steps of the simulator's controller through the
+firmware's code and checks every joint target to 2e-4 rad. `test_imu_walk.py`
+checks the GUI side: the packets, the replies and the start and stop paths.
+
 ### 3D model view (biomimetic legs)
 
 With biomimetic legs fitted, the picture is the robot's MuJoCo model, the one

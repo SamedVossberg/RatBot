@@ -1,0 +1,139 @@
+"""3D control (I): the stick packets, the robot's status replies, and the GUI side's session (imu_walk.py).
+
+The controller itself runs on the robot; firmware/ratbot_robot/test_host/test_joystick.cpp checks it against the
+simulator's golden traces."""
+import os
+os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
+os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / 'ratbot'))
+import pygame
+import espnow
+import imu_walk as iw
+from control_config import JOYSTICK_CONFIG, KEYBOARD_MAPPING
+
+
+def link():
+    robot = espnow.q8_espnow.__new__(espnow.q8_espnow)
+    robot.sent = []
+    robot.serialHandler = type('Port', (), {'write': lambda self, data: robot.sent.append(data.decode())})()
+    robot.torque_on = True
+    return robot
+
+
+def status(state, reason=0, gravity=(0.0, 0.0, -1.0)):
+    """A TAG_JOY reply line as the controller dongle prints it."""
+    d = [0] * 100
+    d[0], d[1], d[2], d[3] = espnow.TAG_JOY, state, reason, 3
+    d[4:7] = [32768 + 10, 32768 - 20, 32768]
+    d[7:10] = [32768 + round(g * 10000) for g in gravity]
+    d[10:12] = [32768 + 300, 32768 - 500]
+    d[12:19] = [420, 1800, 2, 17, 4, 1, 0x4A]
+    return espnow.decode_reply(espnow.parse_values(' '.join(map(str, d))))
+
+
+class LinkTests(unittest.TestCase):
+    def test_stick_packet(self):
+        robot = link()
+        robot.send_stick(-0.25, 1.7, 65537, 1)
+        self.assertEqual(robot.sent, ['-0.250,1.000,1,1,0,0,0,0,13,0,1;'])
+        self.assertLessEqual(len(robot.sent[0]) - 1, espnow.MAX_COMMAND_CHARS)
+
+    def test_status_reply(self):
+        r = status(2, gravity=(0.1, 0.0, -0.99))
+        self.assertEqual((r['kind'], r['state'], r['reason'], r['imu_found'], r['imu_fresh']),
+                         ('imu_walk', 2, 0, True, True))
+        self.assertEqual(r['gyro'], (0.01, -0.02, 0.0))
+        self.assertEqual(r['gravity'], (0.1, 0.0, -0.99))
+        self.assertEqual(r['command'], (0.3, -0.5))
+        self.assertEqual((r['infer_us'], r['worst_us'], r['late'], r['seq'], r['imu_age_ms']), (420, 1800, 2, 17, 4))
+        self.assertTrue(r['needs_neutral'])
+        self.assertEqual(r['imu_address'], 0x4A)
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = [0.0]
+        self.robot = link()
+        self.walk = iw.ImuWalk(self.robot, clock=lambda: self.clock[0])
+
+    def run_for(self, seconds, dt=0.005):
+        for _ in range(round(seconds / dt)):
+            self.walk.tick()
+            self.clock[0] += dt
+
+    def modes(self):
+        return [int(p.split(',')[3]) for p in self.robot.sent]
+
+    def test_start_streams_the_stick_at_50_hz_after_a_stop_packet(self):
+        self.walk.start()
+        self.walk.stick = (0.5, -0.2)
+        self.run_for(0.2)
+        self.assertEqual(self.modes()[0], 0)                       # arms the robot
+        self.assertTrue(all(m == 1 for m in self.modes()[1:]))
+        self.assertIn(len(self.robot.sent) - 1, (9, 10))            # 50 Hz, after the stop packet's 20 ms
+        self.assertTrue(self.robot.sent[-1].startswith('0.500,-0.200,'))
+        seqs = [int(p.split(',')[2]) for p in self.robot.sent]
+        self.assertEqual(seqs, sorted(seqs))
+
+    def test_stop_hands_back_once_the_robot_reports_off(self):
+        self.walk.start()
+        self.run_for(0.1)
+        self.assertIsNone(self.walk.feed(status(1)))
+        self.assertIsNone(self.walk.feed(status(2)))
+        self.walk.stop()
+        self.run_for(0.1)
+        self.assertEqual(self.modes()[-1], 0)
+        self.assertTrue(self.walk.engaged)                          # still sending until the robot stopped
+        self.assertIsNone(self.walk.feed(status(3, reason=1)))
+        self.assertEqual(self.walk.feed(status(0, reason=1)), 'stopped')
+        self.assertFalse(self.walk.engaged)
+        count = len(self.robot.sent)
+        self.run_for(0.1)
+        self.assertEqual(len(self.robot.sent), count)               # nothing more goes out
+
+    def test_a_fall_is_reported_and_not_handed_back(self):
+        self.walk.start()
+        self.walk.feed(status(2))
+        self.assertEqual(self.walk.feed(status(0, reason=iw.FELL)), 'fell')
+        self.assertFalse(self.walk.engaged)
+        self.assertIn('tipped over', self.walk.messages[-1][1])
+
+    def test_a_refused_start_says_why(self):
+        self.walk.start()
+        self.run_for(0.05)
+        self.assertIsNone(self.walk.feed(status(0, reason=8)))
+        self.assertFalse(self.walk.engaged)
+        self.assertEqual(self.walk.messages[-1], ('error', '3D control did not start: the robot is not upright.'))
+
+    def test_old_firmware_gives_up_after_a_second(self):
+        self.walk.start()
+        self.run_for(1.1)
+        self.assertFalse(self.walk.engaged)
+        self.assertEqual(self.modes()[-1], 0)
+        self.assertIn('did not answer', self.walk.messages[-1][1])
+
+    def test_imu_check_reads_without_moving(self):
+        self.walk.check_imu()
+        self.assertEqual(self.modes(), [2])
+        self.assertFalse(self.walk.engaged)
+        self.walk.feed(status(0, gravity=(0.0, 0.0, -1.0)))
+        self.assertEqual(self.walk.messages[-1][1], 'IMU (BNO085 at 0x4A): gravity +0.00 +0.00 -1.00, '
+                                                    'gyro +0.01 -0.02 +0.00 rad/s')
+
+
+class KeyTests(unittest.TestCase):
+    def test_i_and_the_xbox_right_bumper_are_free(self):
+        keys = list(KEYBOARD_MAPPING['actions'].values()) + list(KEYBOARD_MAPPING['movement'].values())
+        self.assertEqual(keys.count(pygame.K_i), 1)
+        xbox = JOYSTICK_CONFIG['controllers']['Xbox Series X Controller']['buttons']
+        self.assertEqual(len(set(xbox.values())), len(xbox))
+        self.assertEqual(JOYSTICK_CONFIG['action_mapping']['imu_walk'], 'side3')
+
+
+if __name__ == '__main__':
+    unittest.main()

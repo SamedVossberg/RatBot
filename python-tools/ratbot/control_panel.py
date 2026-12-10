@@ -157,6 +157,7 @@ class ControlPanel:
                     (keys(('forward_left', 'forward_right')), 'Curve left / right'), head_row]
             actions = [('stand', 'Stand up / lie down'), ('get_up', 'Get up after a fall'), ('rear', 'Rear up / lower'),
                        ('jump', 'Jump (P400)'), ('high_jump', 'High jump (P800)'),
+                       ('imu_walk', '3D control: stick + IMU'),
                        ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
                        ('swap_head', 'Swap head left/right'), ('change_legs', 'Change legs'),

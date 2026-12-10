@@ -13,11 +13,12 @@ RatBot is a small quadruped robot shaped like a rat. It is built on [Q8bot](http
 | | |
 |---|---|
 | Size | 335 mm from nose to tail tip (188 mm without the tail), 80 mm wide, 83 mm tall standing |
-| Mass | 297 g as modelled, of which 46 g is printed PA12 |
+| Mass | 297 g as modelled, of which 46 g is printed PA12; 318 g with the IMU, its cover and silicone socks and tail (Fusion design `Q8bot_rev2_5_SQuRo_Leg_silicone`, the model the 3D control was trained on; the GUI's 3D view and `gait_sim.py` still use the earlier model, on which the get-up, jump and turn tables were made) |
 | Servos | 9 × DYNAMIXEL XL330-M077-T: two per leg and one for the head |
 | Legs | Double parallelogram limbs with six 692ZZ bearings each |
 | Tail | Passive and printed in one piece, designed to clear the floor while standing and to touch down once the robot rears past about 20° |
 | Electronics | Q8bot main PCB with a XIAO ESP32C3, two 14500 Li-ion cells |
+| IMU | BNO085 (Adafruit 4754) on the I2C bus, for walking and steering on the stick with the on-robot IMU policy ([3D control](python-tools/README.md#3d-control-walking-on-the-stick-with-the-imu-biomimetic-legs)) |
 
 <p align="center">
   <img src="docs/public/RatBot_render_side.jpg" alt="RatBot side view" width="98%">

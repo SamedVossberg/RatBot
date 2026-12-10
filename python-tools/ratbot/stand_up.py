@@ -467,7 +467,7 @@ class StandUp:
             'gaining': f'Setting servo P gain {self._gain}...  |  Esc: Exit and release torque',
             'rising': (f'{self._doing}...' if self._then else 'Standing up...') + '  |  Esc: Exit and release torque',
             'recovering': f'{self._doing}...  |  Esc: Exit and release torque',
-            'standing': 'T: Lie down  |  U: Rear  |  J/K: Jump  |  F: Get up  |  STANDING  |  Esc: Exit and release torque',
+            'standing': 'T: Lie down  |  U: Rear  |  J/K: Jump  |  F: Get up  |  I: 3D control  |  STANDING  |  Esc: Exit and release torque',
             'reared': 'U: Come down  |  REARED - holding  |  Esc: Exit and release torque',
             'lowering': 'Lying down...  |  Esc: Exit and release torque',
             'crouched': 'T: Stand up  |  F: Get up  |  CROUCHED - holding  |  Esc: Exit and release torque',

@@ -55,3 +55,7 @@ Each STL keeps its part coordinates from the CAD, so a flat link can sit a few m
 | 14500 Li-ion cell, KeepPower P1450C2 | 2 | See [Sourcing Components](sourcing_components.md) |
 | Keystone battery clips | 2 + 2 | `PN1017-1` and `PN1087-1` in the CAD, the same clips as Q8bot |
 | Seeed Studio XIAO ESP32C3 | 1 | Controller dongle for the laptop, not part of the CAD |
+| Adafruit BNO085 breakout (4754) | 1 | IMU for 3D control, on the frame under the IMU cover, chip x pointing to the robot's left. Only in the Fusion design `Q8bot_rev2_5_SQuRo_Leg_silicone` |
+| STEMMA QT / Qwiic cable, JST SH 4-pin | 1 | IMU to the I2C bus of the fuel gauge (3V3, GND, SDA, SCL) |
+
+The same design adds a printed IMU cover (1.0 g) and EcoFlex 00-50 silicone socks over the feet and a silicone tail; their files are not in `RatBot_hw-v1.0.zip` yet.

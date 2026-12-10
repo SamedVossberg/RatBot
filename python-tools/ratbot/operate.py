@@ -28,7 +28,8 @@ from leg_calibration import LegCalibration, CONFIRM, FAILED, HOLD, PICK
 from leg_designs import LEG_DESIGNS, design_for
 from leg_detection import LegDetector, head_limits, save_last_design
 from head_control import HeadControl
-from squro_gait import TABLE_P_GAIN, SquroTrot
+from squro_gait import TABLE_P_GAIN, SquroTrot, standing_positions
+from imu_walk import ImuWalk, STOP_WAIT_S
 from recovery import HIGH_JUMP_FILE, HIGH_JUMP_P_GAIN, JUMP_FILE, REAR_FILE, RecoveryTable
 from stand_up import StandUp, FULL_PWM, model_angles
 import robot_view
@@ -117,6 +118,7 @@ q8.add_listener(control_panel.robot_command)
 view_problem_logged = False
 calibration = LegCalibration(q8)
 head = HeadControl(q8)
+imu_walk = ImuWalk(q8)
 
 def load_design(design, remember=True):
     """Make ``design`` the fitted one: solver, gaits, poses, pictures. No motion."""
@@ -254,6 +256,7 @@ stop_streaming = threading.Event()
 def stream_trot():
     while not stop_streaming.wait(0.001):
         with loop_lock:
+            imu_walk.tick()             # 3D control: the stick, every 20 ms
             if trot is None or stand_up is None or not trot.walking:
                 continue
             step = trot.tick()
@@ -326,8 +329,9 @@ while True:
 
     control_panel.handle_mouse(events)
     calibration.update()
-    if not calibration.active:
+    if not calibration.active and not imu_walk.engaged:
         # Head: arrows turn it inside its collision limits, Down centres it.
+        # (3D control owns the robot's servo bus while it runs.)
         if input_handler.keyboard_action_pressed_once('swap_head', events):
             head.swap_direction()
             log.info("Head left/right swapped.")
@@ -336,7 +340,7 @@ while True:
     if calibration.active:
         calibration_keys(events)
     elif input_handler.keyboard_action_pressed_once('change_legs', events):
-        if (sitting_pose.blocks_movement() or rearing_pose.blocks_movement() or
+        if (sitting_pose.blocks_movement() or rearing_pose.blocks_movement() or imu_walk.engaged or
                 (stand_up is not None and stand_up.stage in ('measuring', 'capping', 'gaining', 'rising',
                                                               'recovering', 'lowering'))):
             log.info("Finish the current pose before changing legs.")
@@ -356,6 +360,8 @@ while True:
     get_up_pressed = input_handler.keyboard_action_pressed_once('get_up', events)
     jump_pressed = [a for a in JUMPS if input_handler.keyboard_action_pressed_once(a, events)]
     jump_pressed = jump_pressed[0] if jump_pressed else None
+    imu_pressed = (input_handler.keyboard_action_pressed_once('imu_walk', events)
+                   or input_handler.button_pressed_once('imu_walk', events))
     if stand_up is not None and sit_pressed:
         log.info(f"Sitting is not enabled for {fitted_design.title} legs yet.")
     rear_table_pressed = rear_pressed and stand_up is not None and not calibration.active
@@ -414,6 +420,25 @@ while True:
     if calibration.blocks_movement():
         # Torque holds the mounting pose; nothing else may command the joints.
         pass
+    elif stand_up is not None and (imu_walk.engaged or imu_pressed):
+        # 3D control (I): the IMU walking policy on the robot drives the legs.
+        # The frame thread sends it the stick (imu_walk.py); nothing else moves
+        # the legs until the robot reports it has stopped.
+        if imu_walk.engaged:
+            imu_walk.stick = input_handler.stick()
+            if imu_pressed and imu_walk.wanted:
+                imu_walk.stop()
+                log.info("3D control: slowing to a stop.")
+            elif imu_walk.wanted and (stand_pressed or get_up_pressed or rear_table_pressed or jump_pressed):
+                log.info("Press I to stop 3D control first.")
+        elif trot is not None and trot.walking:
+            log.info("Release the walking keys before starting 3D control.")
+        elif stand_up.stage == 'standing':
+            imu_walk.start()
+            log.info("3D control: starting (I stops it).")
+        else:
+            imu_walk.check_imu()
+            log.info("Reading the IMU. Stand up first (T) to walk with 3D control.")
     elif stand_up is not None:
         # Legs with a per-leg model: stand up / lie down, the slow test trot
         # while standing, and battery. Everything single-model stays off.
@@ -582,6 +607,11 @@ while True:
     # Drain replies while sitting as well as while operating a gait.
     replies, lines = drain()
     for reply in replies:
+        if imu_walk.feed(reply) == 'stopped':
+            # The robot handed the legs back, treading in place: ease to the standing pose.
+            home = trot.home if trot is not None else standing_positions(fitted_design)
+            q8.move_all(home, 500, False)
+            stand_up.set_commanded(home)
         if (reply['kind'] == 'telemetry' and fitted_design.per_leg and not q8.torque_on and
                 all(reply['servos'].get(11 + i, {}).get('responding') for i in range(8))):
             # Released legs: the 3D view shows where they actually are.
@@ -594,11 +624,24 @@ while True:
             log.error("Not every leg servo confirmed full output; press X to recover the servos.")
     for line in calibration.reports() + (stand_up.reports() if stand_up is not None else []):
         log.error(line)
+    for level, text in imu_walk.messages:
+        getattr(log, level)(text)
+    imu_walk.messages.clear()
     for raw_data in lines:
         if request == "battery" and raw_data and raw_data[0].isdigit():
             log.info(f"Battery: {int(raw_data[0])}%")
             request = "none"
 
+if imu_walk.engaged:
+    # Let 3D control slow to a stop before torque goes off.
+    imu_walk.stop()
+    deadline = time.monotonic() + STOP_WAIT_S
+    while imu_walk.engaged and time.monotonic() < deadline:
+        loop_lock.release()             # the frame thread keeps sending the stop
+        time.sleep(0.02)
+        loop_lock.acquire()
+        for reply in drain()[0]:
+            imu_walk.feed(reply)
 stop_streaming.set()
 loop_lock.release()
 streamer.join()

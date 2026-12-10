@@ -17,7 +17,8 @@ TAG_TELEMETRY = 61001
 TAG_PROBE = 61002
 TAG_CAP = 61003
 TAG_GAIN = 61004
-TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP, TAG_GAIN)
+TAG_JOY = 61005          # 3D control's status (firmware/ratbot_robot/include/control3d.h)
+TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP, TAG_GAIN, TAG_JOY)
 
 # Probe outcomes, matching firmware/ratbot_robot/include/legProbe.h.
 REASONS = {0: 'none', 1: 'contact', 2: 'overcurrent', 3: 'bound', 4: 'held'}
@@ -84,6 +85,16 @@ def decode_reply(values):
                 'status_text': STATUSES.get(values[1], 'unknown status'), 'joints': joints}
     if values[0] == TAG_GAIN:
         return {'kind': 'gain', 'gain': values[1], 'confirmed': values[2]}
+    if values[0] == TAG_JOY:
+        signed = [v - 32768 for v in values[4:12]]
+        return {'kind': 'imu_walk', 'state': values[1], 'reason': values[2],
+                'imu_found': bool(values[3] & 1), 'imu_fresh': bool(values[3] & 2),
+                'gyro': tuple(v / 1000.0 for v in signed[0:3]),        # rad/s, body axes
+                'gravity': tuple(v / 10000.0 for v in signed[3:6]),    # unit, body axes
+                'command': (signed[6] / 1000.0, signed[7] / 1000.0),   # filtered vx m/s, wz rad/s
+                'infer_us': values[12], 'worst_us': values[13], 'late': values[14],
+                'seq': values[15], 'imu_age_ms': values[16], 'needs_neutral': bool(values[17]),
+                'imu_address': values[18]}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:
@@ -164,6 +175,15 @@ class q8_espnow:
         caller keeps the angle inside the measured collision limits.
         """
         self.serialHandler.write(f"{float(deg):.1f},0,0,0,0,0,0,0,10,{int(ms)},{int(self.torque_on)};".encode())
+        return True
+
+    def send_stick(self, x, y, seq, mode):
+        """3D control (special command 13): the raw left stick, x right and y forward (-1..1), a sequence number
+        and the mode: 1 walk, 0 stop, 2 report the IMU only. The robot applies the deadzone, the curve and the slew
+        limits itself and replies with TAG_JOY."""
+        x, y = (max(-1.0, min(1.0, float(v))) for v in (x, y))
+        self.serialHandler.write(f"{x:.3f},{y:.3f},{int(seq) % 65536},{int(mode)},0,0,0,0,13,0,"
+                                 f"{int(self.torque_on)};".encode())
         return True
 
     def abort_probe(self):

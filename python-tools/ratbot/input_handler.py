@@ -9,6 +9,7 @@ import pygame
 from control_config import (
     HEAD_KEYS,
     KEYBOARD_MAPPING,
+    KEYBOARD_STICK,
     check_joystick_compatible,
     get_joystick_mapping,
     apply_deadzone,
@@ -48,6 +49,23 @@ class InputHandler:
                     pressed = True
                 self._held_action_keys.add(key)
         return pressed
+
+    def button_pressed_once(self, action_name, events):
+        """True on a press of the joystick button mapped to action_name (JOYSTICK_CONFIG action_mapping)."""
+        button = (self.joystick_mapping or {}).get('actions', {}).get(action_name)
+        return (self.use_joystick and button is not None and
+                any(event.type == pygame.JOYBUTTONDOWN and event.button == button for event in events))
+
+    def stick(self):
+        """The left stick as 3D control sends it: (x right, y forward), -1..1, raw (the robot applies the
+        deadzone). Without a joystick, W/A/S/D push it KEYBOARD_STICK of the way."""
+        if self.use_joystick:
+            axes = self.joystick_mapping['axes'] if self.joystick_mapping else {'horizontal': 0, 'vertical': 1}
+            return (self.joystick.get_axis(axes['horizontal']), -self.joystick.get_axis(axes['vertical']))
+        keys = pygame.key.get_pressed()
+        move = KEYBOARD_MAPPING['movement']
+        return ((int(keys[move['right']]) - int(keys[move['left']])) * KEYBOARD_STICK,
+                (int(keys[move['forward']]) - int(keys[move['backward']])) * KEYBOARD_STICK)
 
     def get_movement_direction(self):
         """

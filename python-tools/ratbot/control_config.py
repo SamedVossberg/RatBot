@@ -42,8 +42,13 @@ KEYBOARD_MAPPING = {
         'centre_head': pygame.K_DOWN,
         'swap_head': pygame.K_y,
         'recover': pygame.K_x,
+        'imu_walk': pygame.K_i,       # per-leg legs: 3D control, the stick walks the IMU policy (imu_walk.py)
     }
 }
+
+# 3D control without a joystick: W/S and A/D push the stick this far (about
+# 0.22 m/s and 0.37 rad/s after the robot's curve).
+KEYBOARD_STICK = 0.5
 
 # =============================================================================
 # JOYSTICK CONFIGURATION
@@ -95,7 +100,8 @@ JOYSTICK_CONFIG = {
                 "left": 2,
                 "right": 1,
                 "side1": 4,
-                "side2": 7
+                "side2": 7,
+                "side3": 5
             }
         },
         "Generic Controller": {
@@ -124,7 +130,8 @@ JOYSTICK_CONFIG = {
         "switch_gait": "bottom",
         "jump": "left",
         "reset": "side1",
-        "exit": "side2"
+        "exit": "side2",
+        "imu_walk": "side3"
     }
 }
 
