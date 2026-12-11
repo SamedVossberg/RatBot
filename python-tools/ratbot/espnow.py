@@ -94,7 +94,7 @@ def decode_reply(values):
                 'command': (signed[6] / 1000.0, signed[7] / 1000.0),   # filtered vx m/s, wz rad/s
                 'infer_us': values[12], 'worst_us': values[13], 'late': values[14],
                 'seq': values[15], 'imu_age_ms': values[16], 'needs_neutral': bool(values[17]),
-                'imu_address': values[18]}
+                'imu_address': values[18], 'stand_level': values[19]}   # stand mode: 0 parked
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:

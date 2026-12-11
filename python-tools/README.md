@@ -311,7 +311,7 @@ standing pose into its gait in 0.5 s and then walks and steers from the left
 stick: push forward to walk (up to 0.6 m/s), back to walk backward (up to
 0.25 m/s), sideways to turn (up to 1 rad/s, a pivot with the stick centred
 vertically, an arc otherwise). Centre the stick once after the ease; until
-then the robot treads in place. **I** again slows it to a stop and the GUI
+then the legs stand still. **I** again slows it to a stop and the GUI
 eases the legs back to the standing pose. Without a joystick, W/S and A/D push
 the stick halfway (about 0.22 m/s and 0.37 rad/s). Pressing **I** while not
 standing reads the IMU once and logs its gravity and gyro readings without
@@ -327,11 +327,20 @@ applies the deadzone, the curve and the slew limits itself. It stops by itself:
 
 | Event | What the robot does |
 |---|---|
-| **I**, or no stick for 1 s | Slows to a stop, treading in place, then hands the legs back |
+| **I**, or no stick for 1 s | Slows to a stop, then hands the legs back |
 | Stick older than 150 ms | Treats it as centred; it counts again once centred |
 | IMU silent for 50 ms | Slows to a stop |
 | Tilted past 60° | Stops at once and holds the last goal; **F** gets it up |
 | Torque off (**Esc**, a lost link) | Stops at once |
+
+**Stand mode.** With the stick centred and the command down to zero for
+0.26 s, the policy's correction fades out over 0.2 s and the gait clock stops,
+so the legs hold a fixed pose; any stick brings both back within 0.2 s. The
+first deployment shivered while standing: the policy kept playing a 2.5°
+correction at the 3.5 Hz gait clock whatever the IMU read. In simulation stand
+mode takes the standing body motion from 0.17 to 0.001 rad/s and costs nothing
+measurable in starting, speed or pivots. The status replies carry the stand
+level (field 19: 0 parked, 10 walking).
 
 It refuses to start, and the log says why, when torque is off, a leg probe is
 running, no BNO085 answers, the IMU is silent, the robot is tilted more than
