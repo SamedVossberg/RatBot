@@ -6,6 +6,10 @@
 
 namespace jp {
 constexpr int OBS = 18, HID = 64, ACT = 8, JOINTS = 8;
+constexpr int IMU_HISTORY = 1;   // BNO085 readings the actor sees, oldest first
+// Stand mode, policy steps (0: off): stick target and command at zero for GATE_HOLD steps -> the correction
+// fades out over GATE_FADE steps and the gait clock stops; any stick brings both back.
+constexpr int GATE_HOLD = 13, GATE_FADE = 10;
 constexpr int SPEEDS = 29, PHASES = 64;
 constexpr float RESIDUAL = 0.2f;      // rad per unit of correction
 constexpr float K = 0.3f;             // m per rad/s: each side walks at vx -+ K wz

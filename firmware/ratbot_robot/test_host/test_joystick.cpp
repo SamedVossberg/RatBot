@@ -19,7 +19,7 @@ int main() {
   float obs = 0, act = 0, frame = 0;
   for (int s = 0; s < golden::STEPS; ++s) {
     float imu[6], frames[4][jp::JOINTS];
-    for (int i = 0; i < 6; ++i) imu[i] = golden::OBS[s][4 + i];
+    for (int i = 0; i < 6; ++i) imu[i] = golden::OBS[s][jp::OBS - jp::ACT - 6 + i];   // the newest reading
     c.tick(golden::STICK[s], imu, frames);
     for (int i = 0; i < jp::OBS; ++i) obs = worst(obs, c.obs[i], golden::OBS[s][i]);
     for (int i = 0; i < jp::ACT; ++i) act = worst(act, c.act[i], golden::ACTIONS[s][i]);
@@ -70,6 +70,26 @@ int main() {
     for (int i = 0; i < jp::JOINTS; ++i) lo[i] = fminf(lo[i], q[i]), hi[i] = fmaxf(hi[i], q[i]);
   }
   for (int i = 0; i < jp::JOINTS; ++i) assert(hi[i] - lo[i] < 0.1f);
+
+  // Stand mode: parked from the start with the stick centred (frames do not move, no correction), back within
+  // GATE_FADE ticks of a stick, parked again GATE_HOLD + GATE_FADE ticks after the command reaches zero.
+  if (jp::GATE_FADE > 0) {
+    JoystickControl st;
+    st.reset(0.3f);
+    const float zero[2] = {0.0f, 0.0f}, walk[2] = {0.3f, 0.0f}, tilt[6] = {0.4f, -0.3f, 0.2f, 0.1f, 0.0f, -0.99f};
+    float f0[4][jp::JOINTS], f1[4][jp::JOINTS];
+    st.tick(zero, tilt, f0);
+    for (int n = 0; n < 40; ++n) st.tick(zero, tilt, f1);
+    for (int k = 0; k < 4; ++k)
+      for (int i = 0; i < jp::JOINTS; ++i) assert(f1[k][i] == f0[0][i]);
+    assert(st.level == 0 && st.phase == 0.3f);
+    for (int n = 0; n < jp::GATE_FADE; ++n) st.tick(walk, tilt, f1);
+    assert(st.level == jp::GATE_FADE && st.phase != 0.3f);
+    int n = 0;
+    while (st.level > 0 && n < 500) st.tick(zero, tilt, f1), ++n;
+    assert(st.level == 0 && st.cmd[0] == 0.0f);
+    printf("stand mode: parked %d ticks after the stick centred\n", n);
+  }
   printf("all checks passed\n");
   return 0;
 }

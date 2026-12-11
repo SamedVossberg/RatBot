@@ -4,7 +4,8 @@
 //   x,y,sequence,mode,0,0,0,0,13,0,torque;     x right, y forward (-1..1); mode 1 walk, 0 stop, 2 report only
 //
 // Mode 1 from standing eases the legs into the gait (0.5 s), then the policy runs: every 20 ms the BNO085's gyro and
-// gravity and the latest stick go through the actor, and every 5 ms the eight leg goals go out. Mode 0 slews the
+// gravity and the latest stick go through the actor, and every 5 ms the eight leg goals go out. With the stick centred
+// the legs stand still (stand mode, joystickControl.h: the correction fades out and the gait clock stops). Mode 0 slews the
 // command to zero and stops once the robot treads in place. The stick counts only after it has been centred once,
 // and again after any gap. The robot stops by itself when the stick is not refreshed for LINK_STOP_MS, the IMU goes
 // quiet, or torque goes off, and stops at once (holding the legs where they are) when it tips past 60 deg.

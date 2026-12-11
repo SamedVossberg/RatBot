@@ -124,6 +124,7 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
   d[16] = static_cast<uint16_t>(age > 65535 ? 65535 : age);
   d[17] = needNeutral;
   d[18] = imuAddr;
+  d[19] = static_cast<uint16_t>(ctl.level);   // stand mode: 0 parked, jp::GATE_FADE walking
   send(d);
   worstUs = 0;
 }

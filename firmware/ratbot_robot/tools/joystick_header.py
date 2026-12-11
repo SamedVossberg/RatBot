@@ -24,7 +24,7 @@ def q16(a):
 
 
 def q16_net(P, obs):
-    """The firmware's integer network (joystickControl.h, JoystickControl::policy) on observations (N, 18)."""
+    """The firmware's integer network (joystickControl.h, JoystickControl::policy) on observations (N, OBS)."""
     x = q16((obs - P["obs_mean"]) / (P["obs_std"] + P["obs_eps"])).T
     peak = 0
     for i in range(3):
@@ -64,7 +64,10 @@ def main():
     wire = [str(n) for n in P["wire_joints"]]
     assert wire == [f"{leg}_SERVO_{j}" for leg in ("FL", "FR", "HL", "HR") for j in ("elbow_A", "shoulder_B")], wire
     assert [str(k) for k in P["stick_keys"]] == ["deadzone", "curve_linear", "curve_cubic", "vx_forward", "vx_reverse", "wz"]
-    assert P["w0"].shape == (64, 18) and P["w1"].shape == (64, 64) and P["w2"].shape == (8, 64)
+    hist = int(P.get("imu_history", 1))
+    hold, fade = (int(v) for v in P.get("gate", (0, 0)))
+    n_obs = 4 + 6 * hist + 8
+    assert P["w0"].shape == (64, n_obs) and P["w1"].shape == (64, 64) and P["w2"].shape == (8, 64)
     assert P["ref_targets"].shape[2] == 8 and np.all(np.diff(P["ref_speeds"]) > 0)
 
     # Integer network against the float one on every golden observation: the peak activation must leave headroom
@@ -83,7 +86,11 @@ def main():
         "#include <stdint.h>",
         "",
         "namespace jp {",
-        "constexpr int OBS = 18, HID = 64, ACT = 8, JOINTS = 8;",
+        f"constexpr int OBS = {n_obs}, HID = 64, ACT = 8, JOINTS = 8;",
+        f"constexpr int IMU_HISTORY = {hist};   // BNO085 readings the actor sees, oldest first",
+        "// Stand mode, policy steps (0: off): stick target and command at zero for GATE_HOLD steps -> the correction",
+        "// fades out over GATE_FADE steps and the gait clock stops; any stick brings both back.",
+        f"constexpr int GATE_HOLD = {hold}, GATE_FADE = {fade};",
         f"constexpr int SPEEDS = {len(P['ref_speeds'])}, PHASES = {P['ref_targets'].shape[1]};",
         f"constexpr float RESIDUAL = {f32(P['residual'])};      // rad per unit of correction",
         f"constexpr float K = {f32(P['K'])};             // m per rad/s: each side walks at vx -+ K wz",

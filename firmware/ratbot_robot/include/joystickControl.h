@@ -1,4 +1,4 @@
-// 3D control: the IMU walking policy as trained in robot/rl (task Rat-Joystick-IMU).
+// 3D control: the IMU walking policy as trained in robot/rl (tasks Rat-Joystick-IMU and -v2).
 //
 // A port of robot/rl/tools/joystick_export.py's Controller, the reference implementation. It has no Arduino in it,
 // so test_host/test_joystick.cpp checks it against the simulator's golden traces on the host:
@@ -8,7 +8,9 @@
 // through the actor. Its correction, at most RESIDUAL rad per joint, is added to the gait reference for the four 5 ms
 // frames of the next 20 ms. The reference is the ninth run's straight trot, which each side plays at vx -+ K wz on one
 // clock (differential steering). Then the stick target goes through the slew filter and the clock advances, in the
-// simulator's order. Include it in one source file only: the actor's weights are defined in joystickPolicy.h.
+// simulator's order. Stand mode (jp::GATE_FADE > 0): with stick target and command at zero for GATE_HOLD ticks the
+// correction fades out over GATE_FADE ticks and the clock stops, so the legs hold still; any stick brings both back.
+// It starts parked. Include it in one source file only: the actor's weights are defined in joystickPolicy.h.
 #pragma once
 #include <math.h>
 #include <stdint.h>
@@ -20,7 +22,8 @@ class JoystickControl {
   float cmd[2] = {0.0f, 0.0f};   // filtered command (vx m/s, wz rad/s)
   float phase = 0.0f;            // gait clock, cycles
   float freq = jp::CLOCK[0];     // gait clock, Hz
-  float units[jp::ACT] = {0};    // last correction, -1..1
+  float units[jp::ACT] = {0};    // last applied correction, -1..1
+  int level = 0;                 // stand mode: correction weight x GATE_FADE; 0 parked (clock stopped)
   float obs[jp::OBS] = {0};      // the last tick's observation and actor output
   float act[jp::ACT] = {0};
 
@@ -29,6 +32,9 @@ class JoystickControl {
     phase = phase0;
     freq = f0;
     for (float& u : units) u = 0.0f;
+    idle = jp::GATE_HOLD;
+    level = jp::GATE_FADE > 0 ? 0 : 1;
+    filled = false;
   }
 
   // Xbox left stick (x right, y forward, -1..1) -> target (vx m/s, wz rad/s): a rescaled deadzone per axis, a mostly
@@ -44,30 +50,42 @@ class JoystickControl {
   // One 20 ms step. target: (vx, wz) from stickTarget. imu: gyro (rad/s) and unit gravity in body axes (x forward,
   // y left, z up). frames: the joint angles (rad, wire order) for the next four 5 ms frames.
   void tick(const float target[2], const float imu[6], float frames[4][jp::JOINTS]) {
+    for (int h = 0; h < jp::IMU_HISTORY; ++h)   // the first reading fills the history, as the simulator's reset
+      for (int i = 0; i < 6; ++i) hist[h][i] = filled && h + 1 < jp::IMU_HISTORY ? hist[h + 1][i] : imu[i];
+    filled = true;
     const float a = 2.0f * PI_F * phase;
     obs[0] = cmd[0];
     obs[1] = cmd[1];
     obs[2] = sinf(a);
     obs[3] = cosf(a);
-    for (int i = 0; i < 6; ++i) obs[4 + i] = imu[i];
-    for (int i = 0; i < jp::ACT; ++i) obs[10 + i] = units[i];
+    for (int h = 0; h < jp::IMU_HISTORY; ++h)
+      for (int i = 0; i < 6; ++i) obs[4 + 6 * h + i] = hist[h][i];
+    for (int i = 0; i < jp::ACT; ++i) obs[jp::OBS - jp::ACT + i] = units[i];
     policy();
-    for (int i = 0; i < jp::ACT; ++i) units[i] = clampf(act[i], -1.0f, 1.0f);
+    const float wz = target[1];
+    const float vx = copysignf(fminf(fabsf(target[0]), fmaxf(jp::V_TOP - jp::K * fabsf(wz), 0.0f)), target[0]);
+    float weight = 1.0f;
+    if (jp::GATE_FADE > 0) {
+      const bool still = vx == 0.0f && wz == 0.0f && cmd[0] == 0.0f && cmd[1] == 0.0f;
+      idle = still ? (idle + 1 < jp::GATE_HOLD ? idle + 1 : jp::GATE_HOLD) : 0;
+      level = idle >= jp::GATE_HOLD ? (level > 0 ? level - 1 : 0) : (level < jp::GATE_FADE ? level + 1 : jp::GATE_FADE);
+      weight = static_cast<float>(level) / static_cast<float>(jp::GATE_FADE > 0 ? jp::GATE_FADE : 1);
+    }
+    const float run = level > 0 ? 1.0f : 0.0f;
+    for (int i = 0; i < jp::ACT; ++i) units[i] = clampf(act[i], -1.0f, 1.0f) * weight;
     for (int k = 0; k < 4; ++k) {
-      reference(phase + freq * k * jp::FRAME_DT, frames[k]);
+      reference(phase + freq * k * jp::FRAME_DT * run, frames[k]);
       for (int i = 0; i < jp::JOINTS; ++i) frames[k][i] += jp::RESIDUAL * units[i];
       clamp(frames[k]);
     }
     // Then the stick filter and the clock, as the simulator's command manager after the physics steps.
-    const float wz = target[1];
-    const float vx = copysignf(fminf(fabsf(target[0]), fmaxf(jp::V_TOP - jp::K * fabsf(wz), 0.0f)), target[0]);
     const float want[2] = {vx, wz};
     for (int d = 0; d < 2; ++d) {
       const float lim = jp::SLEW[d] * jp::STEP_DT;
       cmd[d] += clampf(want[d] - cmd[d], -lim, lim);
     }
     freq = fminf(jp::CLOCK[0] + jp::CLOCK[1] * (fabsf(cmd[0]) + jp::K * fabsf(cmd[1])), jp::CLOCK[2]);
-    phase = fmodf(phase + freq * jp::STEP_DT, 1.0f);
+    phase = fmodf(phase + freq * jp::STEP_DT * run, 1.0f);
   }
 
   // The reference at gait phase ph (cycles) for the current command (rad, wire order). Each side asks for its own
@@ -112,6 +130,9 @@ class JoystickControl {
 
  private:
   static constexpr float PI_F = 3.14159265358979f;
+  float hist[jp::IMU_HISTORY][6] = {};   // the last BNO085 readings, oldest first
+  bool filled = false;
+  int idle = jp::GATE_HOLD;               // ticks with stick target and command at zero (stand mode)
 
   static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
