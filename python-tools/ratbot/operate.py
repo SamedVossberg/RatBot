@@ -408,7 +408,7 @@ while True:
     else:
         display_pose = rearing_pose if rearing_pose.blocks_movement() else sitting_pose
     control_panel.draw(window, gait_manager.current_gait, display_pose, calibration,
-                       head=head, trot=trot)
+                       head=head, trot=trot, imu_walk=imu_walk)
     Q8Logger.render_pygame_messages()  # Draw logger on top
     pygame.display.flip()
     loop_lock.acquire()
@@ -425,7 +425,9 @@ while True:
         # The frame thread sends it the stick (imu_walk.py); nothing else moves
         # the legs until the robot reports it has stopped.
         if imu_walk.engaged:
-            imu_walk.stick = input_handler.stick()
+            # The steering knob, while the mouse holds it, else the stick (or W/A/S/D).
+            knob = control_panel.knob.value
+            imu_walk.stick = knob if knob is not None else input_handler.stick()
             if imu_pressed and imu_walk.wanted:
                 imu_walk.stop()
                 log.info("3D control: slowing to a stop.")

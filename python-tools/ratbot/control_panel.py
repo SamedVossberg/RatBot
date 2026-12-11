@@ -7,10 +7,13 @@ from control_config import KEYBOARD_MAPPING
 from leg_designs import DEFAULT_DESIGN, design_for
 from pose_preview import DESCRIPTIONS, PREVIEW_SIZE, make_preview, preview_key
 from startup_panel import StartupPanel, diagnosis_body
+from steering_knob import SteeringKnob
 
 WINDOW_SIZE = (1280, 800)
 # Where the picture (gait illustration or the 3D model) sits in the window.
 PICTURE = pygame.Rect((440, 158), PREVIEW_SIZE)
+# The steering knob (3D control) sits in the picture's bottom right corner.
+KNOB_CENTRE = (PICTURE.right - 115, PICTURE.bottom - 134)
 DIRECTION_NAMES = {'f': 'forward', 'b': 'backward', 'l': 'turning left', 'r': 'turning right',
                    'fl': 'curving left', 'fr': 'curving right'}
 # Over the 3D view while walking; forward names the gait G selected.
@@ -43,6 +46,9 @@ class ControlPanel:
         self.robot_view = None
         self._drag = None
         self._last_click = -1.0
+        self.knob = SteeringKnob(KNOB_CENTRE)
+        self._knob_shown = False
+        self._imu_walk = None
 
     def _load(self, design_key):
         """Pictures for one leg design, cached so a swap back is instant."""
@@ -105,7 +111,12 @@ class ControlPanel:
             view.measured(positions)
 
     def handle_mouse(self, events):
-        """Drag on the 3D view to turn it, scroll to zoom, double-click to reset."""
+        """The steering knob takes the drags that start on it. Elsewhere on the 3D view a drag turns it, scroll
+        zooms, a double-click resets it."""
+        if self._knob_shown:
+            events = self.knob.handle_events(events, pygame.mouse.get_pressed()[0])
+        else:
+            self.knob.release()
         view = self.robot_view
         if view is None or self.active_preview != 'MODEL':
             self._drag = None
@@ -199,9 +210,11 @@ class ControlPanel:
         self._text(panel, 'Click this window to use keyboard controls.', 18, eth.TEXT_MUTED, (24, 537))
         return panel
 
-    def draw(self, window, gait, pose, calibration=None, startup=None, head=None, trot=None):
+    def draw(self, window, gait, pose, calibration=None, startup=None, head=None, trot=None, imu_walk=None):
         self._head(window, head, startup)
         self._trot = trot
+        self._imu_walk = imu_walk
+        self._knob_shown = False
         if startup is not None and startup.active:
             return self._draw_startup(window, startup)
         if calibration is not None and calibration.active:
@@ -283,9 +296,15 @@ class ControlPanel:
             self._model_overlay(window, design, pose)
         else:
             window.blit(self._standing_picture(design), PICTURE.topleft)
+        if getattr(pose, 'stage', None) != 'failed':
+            self._draw_knob(window, pose)
         self._text(window, f'Fitted legs: {design.title}', 23, eth.TEXT_SECONDARY, (444, 652))
         trot = getattr(self, '_trot', None)
-        if trot is None:
+        walk = self._imu_walk
+        if walk is not None and walk.engaged:
+            note = (f'3D control: drag the steering knob (or push the stick) to walk and steer; '
+                    f'{self._key("imu_walk")} stops.')
+        elif trot is None:
             note = 'Front and hind legs follow their own models. No trot for these legs.'
         else:
             # While walking, the gait playing: the selected one forward,
@@ -302,12 +321,43 @@ class ControlPanel:
         self._text(window, note, 20, eth.TEXT_MUTED, (444, 684))
         self._status(window, pose.label())
 
+    @staticmethod
+    def _key(action):
+        return pygame.key.name(KEYBOARD_MAPPING['actions'][action]).upper()
+
+    def _draw_knob(self, window, pose):
+        """The steering knob. Its handle shows the stick 3D control sends, whether the knob, the Xbox stick or the
+        keys drive it."""
+        self._knob_shown = True
+        walk = self._imu_walk
+        engaged = walk is not None and walk.engaged
+        shown = walk.stick if engaged else (self.knob.value or (0.0, 0.0))
+        self.knob.draw(window, shown, engaged, 'STEERING KNOB', self._knob_status(walk, pose), self.fonts)
+
+    def _knob_status(self, walk, pose):
+        start = self._key('imu_walk')
+        if walk is None or not walk.engaged:
+            if getattr(pose, 'stage', None) == 'standing':
+                return f'{start}: start 3D control'
+            return f'Stand up ({self._key("stand")}), then {start}'
+        if not walk.wanted or walk.state == 'stopping':
+            return 'Stopping...'
+        if walk.state == 'off':
+            return 'Starting...'
+        status = walk.status or {}
+        if status.get('needs_neutral'):
+            return 'Centre it to walk'
+        vx, wz = status.get('command', (0.0, 0.0))
+        return f'{vx:+.2f} m/s  {wz:+.2f} rad/s'
+
     def _model_overlay(self, window, design, pose):
         """Labels over the 3D view, laid out like the schematic pictures."""
         x, y = PICTURE.topleft
         trot = getattr(self, '_trot', None)
         stage = getattr(pose, 'stage', None)
-        if stage == 'standing' and trot is not None and trot.walking:
+        if self._imu_walk is not None and self._imu_walk.engaged:
+            title = '3D control'
+        elif stage == 'standing' and trot is not None and trot.walking:
             title = WALKING_TITLES.get(trot.direction, f'{trot.profile.title.capitalize()}, forward')
         else:
             title = STAGE_TITLES.get(stage, 'Standing')

@@ -317,6 +317,16 @@ the stick halfway (about 0.22 m/s and 0.37 rad/s). Pressing **I** while not
 standing reads the IMU once and logs its gravity and gyro readings without
 moving anything.
 
+The **steering knob** in the bottom right corner of the 3D view does the stick's
+job with the mouse, the full range included: drag its handle up to walk, down
+to walk backward, sideways to turn. It springs back to the centre when you let
+go of the mouse (or the window loses focus), so the robot slows to treading in
+place just as when you let go of the stick. While the mouse holds the knob it
+overrides the Xbox stick and W/A/S/D; otherwise its handle shows the stick the
+robot is getting, whichever input drives it, and the line under it the speed
+and turn rate the robot reports. The small square in its centre is the robot's
+deadzone. **I** still starts and stops 3D control.
+
 The walking policy runs on the robot, not the laptop: every 20 ms the robot's
 BNO085 gyro and gravity and the latest stick go through an 18-64-64-8 network
 in fixed point (the ESP32-C3 has no FPU; the status replies carry the time it
