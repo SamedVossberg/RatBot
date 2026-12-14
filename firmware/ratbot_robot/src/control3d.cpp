@@ -4,6 +4,7 @@
 #include <Adafruit_BNO08x.h>
 #include <Wire.h>
 
+#include "bodyTilt.h"
 #include "joystickControl.h"
 #include "q8Dynamixel.h"
 
@@ -35,7 +36,8 @@ struct Imu {
 };
 
 struct Stick {
-  float x = 0, y = 0;
+  float x = 0, y = 0;     // left stick: walk and steer
+  float rx = 0, ry = 0;   // right stick: tilt the body
   uint16_t seq = 0;
   uint8_t mode = 0;
   uint32_t ms = 0;
@@ -51,6 +53,7 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;   // imu, stick and the reques
 Imu imu;
 Stick stick;
 bool startReq = false, stopReq = false, reportReq = false;
+uint8_t startMode = 0;      // the mode that asked to start: 1 walk, 3 tilt
 volatile bool torqueReq = false;
 
 // Owned by the control task.
@@ -60,6 +63,7 @@ bool armed = true;          // a start needs a stop packet (mode 0) since the la
 bool needNeutral = true;
 uint16_t inferUs = 0, worstUs = 0, late = 0;
 JoystickControl ctl;
+BodyTilt tilt;
 
 void enableReports() {
   bool ok = bno.enableReport(SH2_GAME_ROTATION_VECTOR, IMU_PERIOD_US);
@@ -125,6 +129,11 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
   d[17] = needNeutral;
   d[18] = imuAddr;
   d[19] = static_cast<uint16_t>(ctl.level);   // stand mode: 0 parked, jp::GATE_FADE walking
+  for (int i = 0; i < 2; ++i) {                // body tilt, 0.01 deg: roll (right side down), pitch (nose down)
+    d[20 + i] = enc(tilt.angle[i], 100.0f);    // the legs' tilt, trim included
+    d[22 + i] = enc(tilt.measured[i], 100.0f); // the IMU's since the tilt stance
+    d[24 + i] = enc(tilt.trim[i], 100.0f);
+  }
   send(d);
   worstUs = 0;
 }
@@ -143,8 +152,19 @@ void finish(Reason why) {
   Serial.printf("[3D] Stopped (reason %u)\n", why);
 }
 
+// The legs stand in the GUI's standing pose: from (wire degrees, as commanded) within tilt::STANCE_TOLERANCE of it,
+// give or take whole turns, which go to turns.
+bool standing(const float from[jp::JOINTS], float turns[jp::JOINTS]) {
+  for (int i = 0; i < jp::JOINTS; ++i) {
+    turns[i] = 360.0f * roundf((from[i] - tilt::STANCE_DEG[i]) / 360.0f);
+    if (fabsf(from[i] - turns[i] - tilt::STANCE_DEG[i]) > tilt::STANCE_TOLERANCE) return false;
+  }
+  return true;
+}
+
 void controlTask(void*) {
-  static float frames[4][jp::JOINTS], from[jp::JOINTS], to[jp::JOINTS], turns[jp::JOINTS];
+  static float frames[4][jp::JOINTS], from[jp::JOINTS], to[jp::JOINTS], turns[jp::JOINTS], tilted[jp::JOINTS];
+  bool tiltFrames = false;   // 3D control: the parked pose goes out tilted
   int k = 0, ease = 0;
   uint32_t lastStatus = 0;
   TickType_t wake = xTaskGetTickCount();
@@ -160,6 +180,7 @@ void controlTask(void*) {
     m = imu;
     s = stick;
     const bool start = startReq, stopSeen = stopReq;
+    const uint8_t asked = startMode;
     bool tell = reportReq;              // a status reply this tick
     startReq = stopReq = reportReq = false;
     portEXIT_CRITICAL(&lock);
@@ -175,25 +196,35 @@ void controlTask(void*) {
       if (start && armed) {
         armed = false;
         tell = true;                    // started, or why not
+        const bool tilting = asked == 3;
         Reason why = !q8->commStart() ? NO_TORQUE : q8->motionLocked() ? BUSY : !imuAddr ? NO_IMU
                    : !fresh ? IMU_STALE : m.grav[2] > UPRIGHT_Z ? NOT_UPRIGHT : NONE;
         if (why == NONE) {
           xSemaphoreTake(bus, portMAX_DELAY);
           if (!q8->lastGoalDeg(from)) {
             why = NO_POSE;
+          } else if (tilting && !standing(from, turns)) {
+            why = NOT_STANDING;
           } else {
-            // Trained at P gain 400 with the servos' profile off: frames go out as they are.
-            if (q8->pGain() != jp::P_GAIN) q8->applyGain(jp::P_GAIN);
+            // Trained at P gain 400 with the servos' profile off: frames go out as they are. A tilt keeps the gain.
+            if (!tilting && q8->pGain() != jp::P_GAIN) q8->applyGain(jp::P_GAIN);
             q8->setProfile(0);
             q8->setJoystick(true);
           }
           xSemaphoreGive(bus);
         }
         reason = why;
-        if (why == NONE) {
+        tilt.reset();
+        if (why == NONE && tilting) {
+          k = 0;
+          late = 0;
+          state = TILTING;
+          Serial.println("[3D] Tilting");
+        } else if (why == NONE) {
           // Ease from the pose the GUI left the legs in to the gait's first pose. The GUI adds whole turns to joints
           // whose servo reading sits a turn away from the model (espnow.set_turn_offsets); keep them.
           ctl.reset();
+          tiltFrames = false;
           ctl.reference(0.0f, to);
           JoystickControl::clamp(to);
           for (int i = 0; i < jp::JOINTS; ++i) {
@@ -209,6 +240,28 @@ void controlTask(void*) {
         }
         wake = xTaskGetTickCount();
       }
+    } else if (state == TILTING) {
+      // Standing in the GUI's pose: the right stick tilts the body. Level again (stick centred for a second, a stop,
+      // or the stick or the IMU gone), the legs go back to the standing pose and the GUI gets them back.
+      if (k == 0) {
+        const uint32_t age = now - s.ms;
+        const bool allowed = s.mode == 3 && age <= LINK_EXPIRY_MS && fresh;
+        if (fresh && m.grav[2] > FALL_Z) {
+          finish(FELL);                    // the legs keep the last goal
+        } else {
+          tilt.step(s.rx, s.ry, allowed, m.grav, fresh);
+          float deg[jp::JOINTS];
+          if (!tilt.engaged()) {
+            for (int i = 0; i < jp::JOINTS; ++i) deg[i] = tilt::STANCE_DEG[i] + turns[i];
+            write(deg);
+            finish(s.mode != 3 ? OPERATOR : age > LINK_EXPIRY_MS ? LINK : !fresh ? IMU_STALE : NONE);
+          } else if (tilt.pose(tilt::STANCE_DEG, deg)) {
+            for (int i = 0; i < jp::JOINTS; ++i) deg[i] += turns[i];
+            write(deg);
+          }
+        }
+      }
+      k = (k + 1) & 3;
     } else if (state == EASING) {
       float deg[jp::JOINTS];
       const float a = static_cast<float>(++ease) / EASE_FRAMES, w = a * a * (3.0f - 2.0f * a);
@@ -226,16 +279,21 @@ void controlTask(void*) {
         if (state == WALKING && !fresh) state = STOPPING, reason = IMU_STALE;
         if (state == WALKING && age > LINK_STOP_MS) state = STOPPING, reason = LINK;
         float target[2] = {0.0f, 0.0f};
-        if (state == WALKING && age <= LINK_EXPIRY_MS) {
+        const bool linked = state == WALKING && age <= LINK_EXPIRY_MS;
+        if (linked) {
           if (JoystickControl::neutral(s.x, s.y)) needNeutral = false;
           if (!needNeutral) JoystickControl::stickTarget(s.x, s.y, target);
         } else {
           needNeutral = true;
         }
+        // The right stick tilts the body only while the gait is parked and the left stick centred. The left stick
+        // levels it again, and walking starts once the legs are back in the parked pose.
+        tilt.step(s.rx, s.ry, linked && ctl.level == 0 && target[0] == 0.0f && target[1] == 0.0f, m.grav, fresh);
+        if (tilt.engaged()) target[0] = target[1] = 0.0f;
         if (fresh && m.grav[2] > FALL_Z) {
           finish(FELL);                    // the legs keep the last goal
           wrote = true;
-        } else if (state == STOPPING && fabsf(ctl.cmd[0]) < 1e-3f && fabsf(ctl.cmd[1]) < 1e-3f) {
+        } else if (state == STOPPING && fabsf(ctl.cmd[0]) < 1e-3f && fabsf(ctl.cmd[1]) < 1e-3f && !tilt.engaged()) {
           finish(reason);                  // treading in place: a few degrees around a standing pose
           wrote = true;
         } else {
@@ -243,11 +301,20 @@ void controlTask(void*) {
           const uint32_t ti = micros();
           ctl.tick(target, sensed, frames);
           inferUs = static_cast<uint16_t>(min<uint32_t>(micros() - ti, 65535));
+          // Parked, the four frames are one pose: tilt it. pose() only fails out of reach, which test_body_tilt.py
+          // rules out; the last tilted pose then stays.
+          tiltFrames = tilt.engaged();
+          if (tiltFrames) {
+            float parked[jp::JOINTS];
+            for (int i = 0; i < jp::JOINTS; ++i) parked[i] = JoystickControl::wireDeg(i, frames[0][i]);
+            tilt.pose(parked, tilted);
+          }
         }
       }
       if (!wrote) {
         float deg[jp::JOINTS];
-        for (int i = 0; i < jp::JOINTS; ++i) deg[i] = JoystickControl::wireDeg(i, frames[k][i]) + turns[i];
+        for (int i = 0; i < jp::JOINTS; ++i)
+          deg[i] = (tiltFrames ? tilted[i] : JoystickControl::wireDeg(i, frames[k][i])) + turns[i];
         write(deg);
         k = (k + 1) & 3;
       }
@@ -286,8 +353,9 @@ void begin(q8Dynamixel& robot, SemaphoreHandle_t busMutex, Sender sender) {
   xTaskCreate(controlTask, "Control3D", 6144, nullptr, 4, nullptr);
 }
 
-void packet(const float fields[4]) {
+void packet(const float fields[6]) {
   const float x = isfinite(fields[0]) ? fields[0] : 0.0f, y = isfinite(fields[1]) ? fields[1] : 0.0f;
+  const float rx = isfinite(fields[4]) ? fields[4] : 0.0f, ry = isfinite(fields[5]) ? fields[5] : 0.0f;
   const uint16_t seq = static_cast<uint16_t>(fields[2]);
   const uint8_t mode = static_cast<uint8_t>(fields[3]);
   const uint32_t now = millis();
@@ -299,10 +367,12 @@ void packet(const float fields[4]) {
   } else if (newer) {
     stick.x = constrain(x, -1.0f, 1.0f);
     stick.y = constrain(y, -1.0f, 1.0f);
+    stick.rx = constrain(rx, -1.0f, 1.0f);
+    stick.ry = constrain(ry, -1.0f, 1.0f);
     stick.seq = seq;
     stick.mode = mode;
     stick.ms = now;
-    if (mode == 1) startReq = true;
+    if (mode == 1 || mode == 3) startReq = true, startMode = mode;
     if (mode == 0) stopReq = true;
   }
   portEXIT_CRITICAL(&lock);

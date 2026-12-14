@@ -47,6 +47,11 @@ JUMPS = {'jump': (JUMP_FILE, (TABLE_P_GAIN,), 'Jump'),
 # designs whose hind legs follow their own model (see LegDesign.supports_gaits).
 GAIT_ACTIONS = ('reset', 'recover', 'jump', 'switch_gait', 'record', 'show_range', 'greet')
 
+# The right stick tilts the standing body (imu_walk.py): pushed this far it starts a tilt, once per push, and only
+# once the legs have stood still this long (a stopped trot eases them to the standing pose first).
+TILT_START = 0.3
+TILT_SETTLE_S = 0.5
+
 # Helper Functions
 def move_xy(x, y, dur = 0, deg = True):
     """Move robot legs to specific x,y position."""
@@ -118,6 +123,7 @@ q8 = q8_espnow(com_port)
 # The 3D model view shows every leg command as it goes out.
 q8.add_listener(control_panel.robot_command)
 view_problem_logged = False
+tilt_ready, still_since = True, 0.0
 calibration = LegCalibration(q8)
 head = HeadControl(q8)
 imu_walk = ImuWalk(q8)
@@ -431,7 +437,15 @@ while True:
             # The steering knob, while the mouse holds it, else the stick (or W/A/S/D).
             knob = control_panel.knob.value
             imu_walk.stick = knob if knob is not None else input_handler.stick()
-            if imu_pressed and imu_walk.wanted:
+            imu_walk.tilt = input_handler.right_stick()
+            if imu_walk.tilting:
+                # Tilting from standing: anything else levels the body and hands the legs back first.
+                other = stand_pressed or get_up_pressed or rear_table_pressed or jump_pressed or imu_pressed
+                if imu_walk.wanted and (other or input_handler.is_movement_input()):
+                    imu_walk.stop()
+                    if other:
+                        log.info("Levelling the body first; press again.")
+            elif imu_pressed and imu_walk.wanted:
                 imu_walk.stop()
                 log.info("3D control: slowing to a stop.")
             elif imu_walk.wanted and (stand_pressed or get_up_pressed or rear_table_pressed or jump_pressed):
@@ -449,6 +463,10 @@ while True:
         # while standing, and battery. Everything single-model stays off.
         moving_input = input_handler.is_movement_input()
         switch_pressed = input_handler.pressed_once('switch_gait', events)
+        tilt_stick = max(abs(v) for v in input_handler.right_stick())
+        tilt_ready = tilt_ready or tilt_stick <= TILT_START
+        if moving_input or (trot is not None and trot.walking) or stand_up.stage != 'standing':
+            still_since = time.monotonic()
         if trot is not None and trot.walking and not moving_input:
             home, ease = trot.stop()
             q8.move_all(home, ease, False)
@@ -506,6 +524,15 @@ while True:
                 direction = input_handler.get_movement_direction()
                 if direction:
                     trot.start_movement(direction)      # stream_trot sends its frames
+        elif tilt_ready and tilt_stick > TILT_START:
+            tilt_ready = False
+            if stand_up.stage != 'standing':
+                log.info("Stand up first (A / T), then tilt the body with the right stick.")
+            elif time.monotonic() - still_since > TILT_SETTLE_S:
+                imu_walk.tilt = input_handler.right_stick()
+                imu_walk.start(tilt=True)           # the robot tilts the body (firmware bodyTilt.h)
+            else:
+                tilt_ready = True                   # the legs are still settling: try again next frame
         elif switch_pressed and trot is not None:
             if trot.switch_gait():
                 gait = trot.profile

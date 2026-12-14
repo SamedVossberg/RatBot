@@ -94,7 +94,12 @@ def decode_reply(values):
                 'command': (signed[6] / 1000.0, signed[7] / 1000.0),   # filtered vx m/s, wz rad/s
                 'infer_us': values[12], 'worst_us': values[13], 'late': values[14],
                 'seq': values[15], 'imu_age_ms': values[16], 'needs_neutral': bool(values[17]),
-                'imu_address': values[18], 'stand_level': values[19]}   # stand mode: 0 parked
+                'imu_address': values[18], 'stand_level': values[19],   # stand mode: 0 parked
+                # Body tilt, deg (roll: right side down, pitch: nose down): what the legs make, trim included; what
+                # the IMU measures since the tilt stance; the IMU trim.
+                'tilt': tuple((v - 32768) / 100.0 for v in values[20:22]),
+                'tilt_measured': tuple((v - 32768) / 100.0 for v in values[22:24]),
+                'tilt_trim': tuple((v - 32768) / 100.0 for v in values[24:26])}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:
@@ -177,12 +182,13 @@ class q8_espnow:
         self.serialHandler.write(f"{float(deg):.1f},0,0,0,0,0,0,0,10,{int(ms)},{int(self.torque_on)};".encode())
         return True
 
-    def send_stick(self, x, y, seq, mode):
-        """3D control (special command 13): the raw left stick, x right and y forward (-1..1), a sequence number
-        and the mode: 1 walk, 0 stop, 2 report the IMU only. The robot applies the deadzone, the curve and the slew
-        limits itself and replies with TAG_JOY."""
-        x, y = (max(-1.0, min(1.0, float(v))) for v in (x, y))
-        self.serialHandler.write(f"{x:.3f},{y:.3f},{int(seq) % 65536},{int(mode)},0,0,0,0,13,0,"
+    def send_stick(self, x, y, seq, mode, rx=0.0, ry=0.0):
+        """3D control (special command 13): the raw left stick, x right and y forward (-1..1), a sequence number,
+        the mode (1 walk, 0 stop, 2 report the IMU only, 3 tilt the standing body) and the raw right stick, which
+        tilts the body, the same way round. The robot applies the deadzones, the curve and the slew limits itself and
+        replies with TAG_JOY."""
+        x, y, rx, ry = (max(-1.0, min(1.0, float(v))) for v in (x, y, rx, ry))
+        self.serialHandler.write(f"{x:.3f},{y:.3f},{int(seq) % 65536},{int(mode)},{rx:.3f},{ry:.3f},0,0,13,0,"
                                  f"{int(self.torque_on)};".encode())
         return True
 

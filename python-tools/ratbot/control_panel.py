@@ -176,6 +176,8 @@ class ControlPanel:
                     (keys(('backward',)), 'Walk backward', STICK_BACKWARD),
                     (keys(('left', 'right')), 'Turn on the spot', STICK_TURN),
                     (keys(('forward_left', 'forward_right')), 'Curve left / right', STICK_CURVE), head_row]
+            if joystick and (mapping or {}).get('axes', {}).get('tilt_vertical') is not None:
+                rows.append(('', 'Tilt body (right stick)', STICK_ANY))
             actions = [('stand', 'Stand up / lie down'), ('get_up', 'Get up after a fall'), ('rear', 'Rear up / lower'),
                        ('jump', 'Jump (P400)'), ('high_jump', 'High jump (P800)'),
                        ('imu_walk', '3D control: stick + IMU'),
@@ -329,7 +331,11 @@ class ControlPanel:
         self._text(window, f'Fitted legs: {design.title}', 23, eth.TEXT_SECONDARY, (444, 652))
         trot = getattr(self, '_trot', None)
         walk = self._imu_walk
-        if walk is not None and walk.engaged:
+        if walk is not None and walk.engaged and walk.tilting:
+            roll, pitch = (walk.status or {}).get('tilt', (0.0, 0.0))
+            note = (f'Tilting: roll {roll:+.1f} deg, pitch {pitch:+.1f} deg. Centre the right stick to stand; '
+                    f'the left stick levels and walks.')
+        elif walk is not None and walk.engaged:
             note = (f'3D control: drag the steering knob (or push the stick) to walk and steer; '
                     f'{self._control("imu_walk")} stops.')
         elif trot is None:
@@ -373,6 +379,8 @@ class ControlPanel:
             if getattr(pose, 'stage', None) == 'standing':
                 return f'{start}: start 3D control'
             return f'Stand up ({self._control("stand")}), then {start}'
+        if walk.tilting:
+            return 'Tilting' if walk.wanted else 'Levelling...'
         if not walk.wanted or walk.state == 'stopping':
             return 'Stopping...'
         if walk.state == 'off':
@@ -389,7 +397,7 @@ class ControlPanel:
         trot = getattr(self, '_trot', None)
         stage = getattr(pose, 'stage', None)
         if self._imu_walk is not None and self._imu_walk.engaged:
-            title = '3D control'
+            title = 'Tilting' if self._imu_walk.tilting else '3D control'
         elif stage == 'standing' and trot is not None and trot.walking:
             title = WALKING_TITLES.get(trot.direction, f'{trot.profile.title.capitalize()}, forward')
         else:

@@ -6,6 +6,10 @@ latest stick go through the actor, and every 5 ms the eight leg goals go out. Th
 replies (TAG_JOY). The robot applies the deadzone, the curve and the slew limits, eases in from the standing pose,
 counts the stick only after it has been centred once, and stops by itself when the stick stops arriving, the IMU goes
 quiet or it tips over.
+
+The right stick tilts the body (firmware include/bodyTilt.h): in 3D control while the robot stands still, and from the
+standing pose on its own, as a session of its own (start(tilt=True), mode 3) that the robot ends by itself once the body
+is level again and the legs are back in the standing pose.
 """
 
 import math
@@ -15,7 +19,7 @@ SEND_S = 0.02           # 50 Hz, the policy's step
 ANSWER_S = 1.0          # no reply this long after asking to walk: the robot's firmware predates 3D control
 STOP_WAIT_S = 3.0       # longest wait for the robot to stop when the GUI quits
 
-STATES = ('off', 'easing', 'walking', 'stopping')
+STATES = ('off', 'easing', 'walking', 'stopping', 'tilting')
 # control3d::Reason
 REASONS = {
     0: None,
@@ -29,6 +33,7 @@ REASONS = {
     8: 'the robot is not upright',
     9: 'a leg probe is running',
     10: 'torque is off',
+    11: 'the legs are not in the standing pose',
 }
 FELL = 4
 
@@ -43,6 +48,8 @@ class ImuWalk:
         self.state = 'off'           # as the robot last reported it
         self.reason = None
         self.stick = (0.0, 0.0)      # x right, y forward, -1..1; set by the GUI loop
+        self.tilt = (0.0, 0.0)       # the right stick, the same way round
+        self.tilting = False         # this session tilts the standing robot instead of walking
         self.status = None           # the last TAG_JOY reply
         self.messages = []           # (level, text) for the GUI's log
         self._seq = 0
@@ -55,13 +62,14 @@ class ImuWalk:
         """Sending the stick: walking was asked for, or the robot has not stopped yet."""
         return self.wanted or self.state != 'off'
 
-    def start(self):
-        """Ask to walk. A stop packet goes first: the robot starts only after one (control3d.cpp, armed)."""
-        self.wanted, self.stick, self._asked = True, (0.0, 0.0), self.clock()
+    def start(self, tilt=False):
+        """Ask to walk, or with tilt to tilt the standing body. A stop packet goes first: the robot starts only after
+        one (control3d.cpp, armed)."""
+        self.wanted, self.tilting, self.stick, self._asked = True, tilt, (0.0, 0.0), self.clock()
         self._send(0)
 
     def stop(self):
-        """Slow to a stop; the robot reports 'off' once it treads in place."""
+        """Slow to a stop (or level the body); the robot reports 'off' once it treads in place (or stands)."""
         self.wanted = False
 
     def check_imu(self):
@@ -76,11 +84,11 @@ class ImuWalk:
             return
         if self.wanted and self._asked is not None and now - self._asked > ANSWER_S:
             self.wanted, self._asked = False, None
-            self.messages.append(('error', '3D control: the robot did not answer. Flash firmware/ratbot_robot '
-                                           '(this needs the 3D control firmware).'))
+            self.messages.append(('error', f'{self._title}: the robot did not answer. Flash firmware/ratbot_robot '
+                                           '(this needs the 3D control firmware, with body tilt for the right stick).'))
             self._send(0)
             return
-        self._send(1 if self.wanted else 0)
+        self._send((3 if self.tilting else 1) if self.wanted else 0)
 
     def feed(self, reply):
         """A TAG_JOY reply. Returns 'stopped' when the robot has just handed the legs back after walking (the GUI
@@ -100,7 +108,7 @@ class ImuWalk:
                                           + ('' if reply['imu_fresh'] else ', not reporting')))
         if self.state != 'off':
             self._asked = None
-            if before == 'off':
+            if before == 'off' and not self.tilting:
                 self.messages.append(('info', '3D control: easing into the gait. Centre the stick once, then '
                                               'walk and steer with it; I stops.'))
             return None
@@ -108,21 +116,26 @@ class ImuWalk:
             if self.wanted and reply['reason']:
                 # Refused to start.
                 self.wanted, self._asked = False, None
-                self.messages.append(('error', f'3D control did not start: {self.reason}.'))
+                self.messages.append(('error', f'{self._title} did not start: {self.reason}.'))
             return None
         self.wanted = False
         if reply['reason'] == FELL:
-            self.messages.append(('error', '3D control stopped: the robot tipped over. F gets it up.'))
+            self.messages.append(('error', f'{self._title} stopped: the robot tipped over. F gets it up.'))
             return 'fell'
         if reply['reason'] not in (0, 1):
-            self.messages.append(('warning', f'3D control stopped: {self.reason}.'))
-        else:
+            self.messages.append(('warning', f'{self._title} stopped: {self.reason}.'))
+        elif not self.tilting:
             self.messages.append(('info', '3D control stopped.'))
         return 'stopped'
 
+    @property
+    def _title(self):
+        return 'Tilting' if self.tilting else '3D control'
+
     def _send(self, mode):
         x, y = self.stick if mode == 1 else (0.0, 0.0)
+        rx, ry = self.tilt if mode in (1, 3) else (0.0, 0.0)
         self._seq = (self._seq + 1) % 65536
-        self.robot.send_stick(x, y, self._seq, mode)
+        self.robot.send_stick(x, y, self._seq, mode, rx, ry)
         if mode != 2:
             self._sent = self.clock()

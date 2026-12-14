@@ -100,6 +100,15 @@ class MappingTests(unittest.TestCase):
                          ['buttons']['bottom'])
         self.assertEqual(cc.action_labels(m, per_leg=True)['stand'], 'Btn 1')
 
+    def test_the_right_stick_tilts_the_body(self):
+        """By SDL name (macOS numbers it 2 and 3, Linux' xpad 3 and 4), XInput's numbers without a mapping, and none
+        for pads whose layout has no right stick."""
+        self.assertEqual((mapping()['axes']['tilt_horizontal'], mapping()['axes']['tilt_vertical']), (2, 3))
+        linux = dict(MACOS, lefttrigger='a2', rightx='a3', righty='a4', righttrigger='a5')
+        self.assertEqual((mapping(linux)['axes']['tilt_horizontal'], mapping(linux)['axes']['tilt_vertical']), (3, 4))
+        self.assertEqual((mapping(sdl={})['axes']['tilt_horizontal'], mapping(sdl={})['axes']['tilt_vertical']), (2, 3))
+        self.assertNotIn('tilt_vertical', mapping(sdl={}, name='Some Joystick')['axes'])
+
     def test_every_layout_gives_each_action_its_own_button(self):
         for name in cc.JOYSTICK_CONFIG['controllers']:
             for sdl in (MACOS, {}):
@@ -132,6 +141,13 @@ class InputTests(unittest.TestCase):
         self.assertTrue(q8.pressed_once('switch_gait', [press(A)]))
         self.assertTrue(biomimetic.pressed_once('imu_walk', [press(RB)]))
         self.assertFalse(biomimetic.pressed_once('imu_walk', [press(5)]))
+
+    def test_right_stick(self):
+        handler = self.handler(pad=Pad(axes=(0.3, -0.8, 0.5, -0.9)))
+        self.assertEqual(handler.right_stick(), (0.5, 0.9))              # up on the stick is forward
+        generic = ih.InputHandler(True, Pad(axes=(0, 0, 1, 1)), mapping(sdl={}, name='Some Joystick'), per_leg=True)
+        self.assertEqual(generic.right_stick(), (0.0, 0.0))
+        self.assertEqual(ih.InputHandler(False).right_stick(), (0.0, 0.0))
 
     def test_keys_still_work_with_a_pad(self):
         handler = self.handler()
@@ -173,6 +189,15 @@ class PanelTests(unittest.TestCase):
         keyboard = ControlPanel(ROOT / 'docs' / 'poses', design_key='BIOMIMETIC', model_view=False)
         self.assertEqual(keyboard._control('imu_walk'), 'I')
 
+    def test_the_right_stick_has_a_row_with_a_pad(self):
+        rows = []
+        with patch.object(ControlPanel, '_text', lambda self, panel, text, *a: rows.append(text)):
+            ControlPanel(ROOT / 'docs' / 'poses', True, mapping(), design_key='BIOMIMETIC', model_view=False)
+            self.assertIn('Tilt body (right stick)', rows)
+            rows.clear()
+            ControlPanel(ROOT / 'docs' / 'poses', design_key='BIOMIMETIC', model_view=False)
+            self.assertNotIn('Tilt body (right stick)', rows)
+
 
 class GuiTests(unittest.TestCase):
     """operate.py with a pad: the buttons reach the robot."""
@@ -186,18 +211,19 @@ class GuiTests(unittest.TestCase):
         self.patch_home.stop()
         self.home.cleanup()
 
-    def run_gui(self, script, frames=600):
-        link = FakeLink(RESTING, SQURO_WALLS)
+    def run_gui(self, script, frames=600, pad=None, link=None):
+        link = link or FakeLink(RESTING, SQURO_WALLS)
         frame = [0]
 
         def events():
             frame[0] += 1
             if frame[0] >= frames:
                 return [pygame.event.Event(pygame.QUIT)]
-            return script.get(frame[0], [])
+            step = script.get(frame[0], [])
+            return step() if callable(step) else step
 
         pygame.init()
-        with patch.object(ih, 'detect_and_init_joystick', return_value=(True, Pad(), mapping())), \
+        with patch.object(ih, 'detect_and_init_joystick', return_value=(True, pad or Pad(), mapping())), \
              patch.object(cc, 'sdl_mapping', return_value=MACOS), \
              patch('espnow.q8_espnow', return_value=link), \
              patch('helpers.XiaoPortFinder.validate', return_value=True), \
@@ -220,6 +246,32 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(link.calls[-1], ('torque', 0))
         _, frames = self.run_gui({12: [press(LEFT_STICK_CLICK)]}, frames=60)
         self.assertEqual(frames, 60)
+
+    def test_the_right_stick_tilts_the_standing_robot(self):
+        """Lying, a push only says to stand up first; standing, it starts a tilt (mode 3) with the right stick."""
+        class Link(FakeLink):
+            def send_stick(self, x, y, seq, mode, rx=0.0, ry=0.0):
+                self.calls.append(('stick', mode, round(rx, 3), round(ry, 3)))
+                return True
+
+        pad, link = Pad(axes=[0.0] * 6), Link(RESTING, SQURO_WALLS)
+
+        def push(rx, ry, standing=False):
+            def step():
+                # Standing once the stand-up's closing joint check (its second telemetry) has been asked for.
+                if not standing or link.kinds().count('telemetry') >= 2:
+                    pad.axes[2], pad.axes[3] = rx, ry
+                return []
+            return step
+
+        script = {5: push(0.0, -0.8), 8: push(0.0, 0.0), 12: [press(A)]}
+        script.update({n: push(0.6, -0.5, standing=True) for n in range(13, 1500)})
+        self.run_gui(script, frames=1500, pad=pad, link=link)
+        sticks = [c for c in link.calls if c[0] == 'stick']
+        self.assertIn('arm', link.kinds())
+        self.assertLess(link.kinds().index('arm'), link.calls.index(sticks[0]))   # not before standing
+        self.assertEqual(sticks[0][1], 0)                                         # the stop packet arms it
+        self.assertIn(('stick', 3, 0.6, 0.5), sticks)
 
 
 if __name__ == '__main__':

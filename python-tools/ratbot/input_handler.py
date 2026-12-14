@@ -81,6 +81,16 @@ class InputHandler:
             return (self.joystick.get_axis(axes['horizontal']), -self.joystick.get_axis(axes['vertical']))
         return (x * KEYBOARD_STICK, y * KEYBOARD_STICK)
 
+    def right_stick(self):
+        """The right stick, which tilts the body: (x right, y forward), -1..1, raw (the robot applies the deadzone).
+        (0, 0) without a pad that has one in its layout."""
+        pad = self.use_joystick and self.joystick is not None and self.joystick_mapping
+        axes = self.joystick_mapping.get('axes', {}) if pad else {}
+        horizontal, vertical = axes.get('tilt_horizontal'), axes.get('tilt_vertical')
+        if horizontal is None or vertical is None:
+            return (0.0, 0.0)
+        return (self.joystick.get_axis(horizontal), -self.joystick.get_axis(vertical))
+
     def get_movement_direction(self):
         """
         Get current movement direction from keyboard or joystick.

@@ -25,7 +25,7 @@ def link():
     return robot
 
 
-def status(state, reason=0, gravity=(0.0, 0.0, -1.0)):
+def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0)):
     """A TAG_JOY reply line as the controller dongle prints it."""
     d = [0] * 100
     d[0], d[1], d[2], d[3] = espnow.TAG_JOY, state, reason, 3
@@ -33,6 +33,7 @@ def status(state, reason=0, gravity=(0.0, 0.0, -1.0)):
     d[7:10] = [32768 + round(g * 10000) for g in gravity]
     d[10:12] = [32768 + 300, 32768 - 500]
     d[12:19] = [420, 1800, 2, 17, 4, 1, 0x4A]
+    d[20:26] = [32768 + round(v * 100) for v in (*tilt, -0.5, 1.25, 0.75, -0.25)]
     return espnow.decode_reply(espnow.parse_values(' '.join(map(str, d))))
 
 
@@ -40,8 +41,10 @@ class LinkTests(unittest.TestCase):
     def test_stick_packet(self):
         robot = link()
         robot.send_stick(-0.25, 1.7, 65537, 1)
-        self.assertEqual(robot.sent, ['-0.250,1.000,1,1,0,0,0,0,13,0,1;'])
-        self.assertLessEqual(len(robot.sent[0]) - 1, espnow.MAX_COMMAND_CHARS)
+        robot.send_stick(-1, -1, 65535, 3, -1.0, -3.0)           # the right stick, in fields 5 and 6
+        self.assertEqual(robot.sent, ['-0.250,1.000,1,1,0.000,0.000,0,0,13,0,1;',
+                                      '-1.000,-1.000,65535,3,-1.000,-1.000,0,0,13,0,1;'])
+        self.assertLessEqual(max(len(p) for p in robot.sent) - 1, espnow.MAX_COMMAND_CHARS)
 
     def test_status_reply(self):
         r = status(2, gravity=(0.1, 0.0, -0.99))
@@ -53,6 +56,8 @@ class LinkTests(unittest.TestCase):
         self.assertEqual((r['infer_us'], r['worst_us'], r['late'], r['seq'], r['imu_age_ms']), (420, 1800, 2, 17, 4))
         self.assertTrue(r['needs_neutral'])
         self.assertEqual(r['imu_address'], 0x4A)
+        r = status(4, tilt=(12.34, -5.0))
+        self.assertEqual((r['tilt'], r['tilt_measured'], r['tilt_trim']), ((12.34, -5.0), (-0.5, 1.25), (0.75, -0.25)))
 
 
 class SessionTests(unittest.TestCase):
@@ -116,6 +121,39 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(self.walk.engaged)
         self.assertEqual(self.modes()[-1], 0)
         self.assertIn('did not answer', self.walk.messages[-1][1])
+
+    def test_walking_sends_the_right_stick_too(self):
+        self.walk.start()
+        self.walk.stick, self.walk.tilt = (0.1, 0.0), (0.4, -0.6)
+        self.run_for(0.05)
+        self.assertTrue(self.robot.sent[-1].startswith('0.100,0.000,'))
+        self.assertIn(',1,0.400,-0.600,0,0,13,', self.robot.sent[-1])
+
+    def test_tilting_from_standing(self):
+        """A tilt session: mode 3 with the right stick only, quiet while it goes well, 'stopped' when the robot has
+        put the legs back in the standing pose."""
+        self.walk.start(tilt=True)
+        self.walk.stick, self.walk.tilt = (0.9, 0.9), (1.0, 0.25)
+        self.run_for(0.1)
+        self.assertEqual(self.modes()[0], 0)
+        self.assertTrue(all(m == 3 for m in self.modes()[1:]))
+        self.assertTrue(self.robot.sent[-1].startswith('0.000,0.000,'))   # the left stick does not walk
+        self.assertIn(',3,1.000,0.250,', self.robot.sent[-1])
+        self.assertIsNone(self.walk.feed(status(4, tilt=(15.0, 2.0))))
+        self.assertEqual(self.walk.state, 'tilting')
+        self.walk.stop()
+        self.run_for(0.05)
+        self.assertEqual(self.modes()[-1], 0)
+        self.assertEqual(self.walk.feed(status(0, reason=1)), 'stopped')
+        self.assertEqual(self.walk.messages, [])
+        self.walk.start(tilt=True)
+        self.run_for(0.05)
+        self.walk.feed(status(0, reason=11))
+        self.assertEqual(self.walk.messages[-1],
+                         ('error', 'Tilting did not start: the legs are not in the standing pose.'))
+        self.walk.start(tilt=True)
+        self.run_for(1.1)
+        self.assertIn('with body tilt', self.walk.messages[-1][1])
 
     def test_imu_check_reads_without_moving(self):
         self.walk.check_imu()

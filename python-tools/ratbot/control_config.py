@@ -95,6 +95,8 @@ JOYSTICK_CONFIG = {
             "axes": {
                 "horizontal": "leftx",
                 "vertical": "lefty",
+                "tilt_horizontal": "rightx",    # the right stick tilts the body
+                "tilt_vertical": "righty",
                 "deadzone": 0.1
             },
             "buttons": {
@@ -114,6 +116,8 @@ JOYSTICK_CONFIG = {
             "axes": {
                 "horizontal": "leftx",
                 "vertical": "lefty",
+                "tilt_horizontal": "rightx",    # the right stick tilts the body
+                "tilt_vertical": "righty",
                 "deadzone": 0.1
             },
             "buttons": {
@@ -174,7 +178,7 @@ JOYSTICK_CONFIG = {
 PAD_LABELS = {'a': 'A', 'b': 'B', 'x': 'X', 'y': 'Y', 'leftshoulder': 'LB', 'rightshoulder': 'RB',
               'back': 'VIEW', 'start': 'MENU'}
 XINPUT_NUMBERS = {'a': 'b0', 'b': 'b1', 'x': 'b2', 'y': 'b3', 'leftshoulder': 'b4', 'rightshoulder': 'b5',
-                  'back': 'b6', 'start': 'b7', 'leftx': 'a0', 'lefty': 'a1'}
+                  'back': 'b6', 'start': 'b7', 'leftx': 'a0', 'lefty': 'a1', 'rightx': 'a2', 'righty': 'a3'}
 
 # Movement control settings (universal for all joysticks)
 JOYSTICK_MOVEMENT = {
@@ -289,6 +293,9 @@ def get_joystick_mapping(joystick):
         if axes[axis] is None:
             Q8Logger.warning(f"Joystick '{joystick_name}': no {axis} axis for the left stick")
             return None
+    for axis in ('tilt_horizontal', 'tilt_vertical'):     # the right stick: optional, tilting is off without it
+        if axis in axes:
+            axes[axis] = number(axes[axis], 'a')
 
     # Build action-to-button mapping using two-layer lookup
     def actions(mapping):

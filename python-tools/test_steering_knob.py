@@ -132,7 +132,7 @@ class PanelTests(unittest.TestCase):
 
     def test_the_status_follows_3d_control(self):
         class Walk:
-            engaged, wanted, state, stick = True, True, 'walking', (0.2, 0.5)
+            engaged, wanted, state, stick, tilting = True, True, 'walking', (0.2, 0.5), False
             status = {'needs_neutral': False, 'command': (0.31, -0.42)}
 
         walk = Walk()
@@ -145,6 +145,11 @@ class PanelTests(unittest.TestCase):
         walk.wanted = False
         self.assertEqual(self.panel._knob_status(walk, self.pose), 'Stopping...')
         self.draw(walk)                                 # renders in every state
+        walk.tilting, walk.status = True, {'tilt': (12.5, -3.0)}
+        self.assertEqual(self.panel._knob_status(walk, self.pose), 'Levelling...')
+        walk.wanted = True
+        self.assertEqual(self.panel._knob_status(walk, self.pose), 'Tilting')
+        self.draw(walk)
         self.assertTrue(self.panel._knob_shown)
 
 
@@ -158,7 +163,7 @@ class GuiTests(unittest.TestCase):
         class Robot(FakeLink):
             """Answers 3D control as the firmware does: walking while the stick says walk, off once stopped."""
 
-            def send_stick(self, x, y, seq, mode):
+            def send_stick(self, x, y, seq, mode, rx=0.0, ry=0.0):
                 self.calls.append(('stick', round(x, 3), round(y, 3), mode))
                 values = [0] * 100
                 values[0], values[1], values[2], values[3] = espnow.TAG_JOY, 2 if mode == 1 else 0, \

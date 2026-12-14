@@ -322,7 +322,7 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
     // A leg probe owns the bus: serve battery (fuel gauge, not the servo bus)
     // and abort only. Anything else would race the probe on the bus.
     if (_motionLocked && _specialCmd != 1 && _specialCmd != 8) return 0;
-    if (_specialCmd == 13){          // 3D control: stick x, y, sequence, mode (no reply here)
+    if (_specialCmd == 13){          // 3D control: stick x, y, sequence, mode, right stick (no reply here)
       memcpy(_stickFields, fields, sizeof(_stickFields));
       return 13;
     }

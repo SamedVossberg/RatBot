@@ -93,7 +93,7 @@ class q8Dynamixel
     uint8_t _specialCmd = 0;
     volatile bool _motionLocked = false;
     volatile bool _joystick = false;
-    float _stickFields[4] = {0};
+    float _stickFields[6] = {0};   // command 13: left stick, sequence, mode, right stick
     bool _goalValid = false;
     float _probeExcursion[8] = {0};
     int32_t _probePwm = 0;

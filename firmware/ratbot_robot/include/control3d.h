@@ -1,7 +1,8 @@
 // 3D control: the robot walks and steers from the Xbox left stick with the IMU walking policy (joystickControl.h),
 // on the robot itself. The laptop only sends the raw stick (special command 13, 50 Hz):
 //
-//   x,y,sequence,mode,0,0,0,0,13,0,torque;     x right, y forward (-1..1); mode 1 walk, 0 stop, 2 report only
+//   x,y,sequence,mode,rx,ry,0,0,13,0,torque;   left stick x right, y forward (-1..1); right stick rx, ry the same
+//                                              mode 1 walk, 0 stop, 2 report only, 3 tilt the standing body
 //
 // Mode 1 from standing eases the legs into the gait (0.5 s), then the policy runs: every 20 ms the BNO085's gyro and
 // gravity and the latest stick go through the actor, and every 5 ms the eight leg goals go out. With the stick centred
@@ -9,6 +10,9 @@
 // command to zero and stops once the robot treads in place. The stick counts only after it has been centred once,
 // and again after any gap. The robot stops by itself when the stick is not refreshed for LINK_STOP_MS, the IMU goes
 // quiet, or torque goes off, and stops at once (holding the legs where they are) when it tips past 60 deg.
+// Body tilt (bodyTilt.h): the right stick tilts the body toward where it points, from the GUI's standing pose (mode
+// 3: state TILTING, until the body is level again and the legs are back in that pose) and in 3D control while the gait
+// is parked. The left stick levels it first, then walks.
 // Replies (TAG_JOY): state, reason, IMU readings, filtered command and timing, every 200 ms while it runs, on every
 // change, and on mode 2.
 #pragma once
@@ -19,9 +23,9 @@ class q8Dynamixel;
 namespace control3d {
 
 static const uint16_t TAG_JOY = 61005;
-enum State : uint8_t { OFF, EASING, WALKING, STOPPING };
+enum State : uint8_t { OFF, EASING, WALKING, STOPPING, TILTING };
 enum Reason : uint8_t {
-  NONE, OPERATOR, LINK, IMU_STALE, FELL, TORQUE, NO_IMU, NO_POSE, NOT_UPRIGHT, BUSY, NO_TORQUE
+  NONE, OPERATOR, LINK, IMU_STALE, FELL, TORQUE, NO_IMU, NO_POSE, NOT_UPRIGHT, BUSY, NO_TORQUE, NOT_STANDING
 };
 
 using Sender = void (*)(const uint16_t data[100]);
@@ -30,7 +34,7 @@ using Sender = void (*)(const uint16_t data[100]);
 // takes it for each goal write, the ESP-NOW task for each packet it handles.
 void begin(q8Dynamixel& q8, SemaphoreHandle_t busMutex, Sender send);
 // A command 13 packet (q8Dynamixel::stickFields).
-void packet(const float fields[4]);
+void packet(const float fields[6]);
 // Torque went off (parseData returned 14, a lost link, forced pairing): stop without writing another goal.
 void torqueOff();
 
