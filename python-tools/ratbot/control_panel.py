@@ -405,6 +405,8 @@ class ControlPanel:
         if status.get('needs_neutral'):
             return 'Centre it to walk'
         vx, wz = status.get('command', (0.0, 0.0))
+        if status.get('heading_hold'):   # the robot steers itself back onto its heading
+            return f'{vx:+.2f} m/s  hold {status.get("heading_error", 0.0):+.0f}°'
         return f'{vx:+.2f} m/s  {wz:+.2f} rad/s'
 
     def _model_overlay(self, window, design, pose):

@@ -27,7 +27,7 @@ def link():
 
 
 def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=0, reset=1, imu=(0, 0, 0, 0, 0),
-           command=(0.3, -0.5), legs=None, heading=0.0, robot_ms=0):
+           command=(0.3, -0.5), legs=None, heading=0.0, robot_ms=0, hold=None):
     """A TAG_JOY reply line as the controller dongle prints it. uptime 0: firmware before the robot's diagnostics;
     legs None: firmware before the 3D view's fields (legs in wire degrees, heading in rad)."""
     d = [0] * 100
@@ -43,6 +43,8 @@ def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=0,
         d[33] = 1
         d[34:42] = [32768 + round(deg * 20) for deg in legs]
         d[42], d[43] = 32768 + round(heading * 10000), robot_ms % 65536
+    if hold is not None:   # heading error, deg
+        d[46:48] = [1, 32768 + round(hold * 100)]
     return espnow.decode_reply(espnow.parse_values(' '.join(map(str, d))))
 
 
@@ -75,6 +77,9 @@ class LinkTests(unittest.TestCase):
         r = status(2, legs=legs, heading=-3.1416, robot_ms=65530)
         self.assertEqual(r['legs'], legs)
         self.assertEqual((r['heading'], r['robot_ms']), (-3.1416, 65530))
+        self.assertFalse(r['heading_hold'])
+        r = status(2, hold=-3.5)
+        self.assertEqual((r['heading_hold'], r['heading_error']), (True, -3.5))
 
 
 class SessionTests(unittest.TestCase):

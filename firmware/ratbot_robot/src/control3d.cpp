@@ -6,6 +6,7 @@
 #include <esp_system.h>
 
 #include "bodyTilt.h"
+#include "headingHold.h"
 #include "joystickControl.h"
 #include "q8Dynamixel.h"
 
@@ -77,6 +78,7 @@ uint16_t inferUs = 0, worstUs = 0, late = 0;
 float sentDeg[jp::JOINTS] = {0};   // the leg goals last written (wire degrees), for the GUI's 3D view
 JoystickControl ctl;
 BodyTilt tilt;
+heading::Hold hold;
 
 void enableReports() {
   bool ok = bno.enableReport(SH2_GAME_ROTATION_VECTOR, IMU_PERIOD_US);
@@ -271,6 +273,8 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
   d[43] = static_cast<uint16_t>(now);
   d[44] = imuSearches;                         // searches that found no BNO085
   d[45] = imuReopens;                          // times it went quiet for good and was looked for again
+  d[46] = hold.engaged;                        // heading hold: holding, and its heading error (0.01 deg, + left)
+  d[47] = enc(hold.error * 57.29578f, 100.0f);
   send(d);
   worstUs = 0;
 }
@@ -364,6 +368,7 @@ void controlTask(void*) {
           // Ease from the pose the GUI left the legs in to the gait's first pose. The GUI adds whole turns to joints
           // whose servo reading sits a turn away from the model (espnow.set_turn_offsets); keep them.
           ctl.reset();
+          hold.reset();
           tiltFrames = false;
           ctl.reference(0.0f, to);
           JoystickControl::clamp(to);
@@ -430,6 +435,7 @@ void controlTask(void*) {
         // levels it again, and walking starts once the legs are back in the parked pose.
         tilt.step(s.rx, s.ry, linked && ctl.level == 0 && target[0] == 0.0f && target[1] == 0.0f, m.grav, fresh);
         if (tilt.engaged()) target[0] = target[1] = 0.0f;
+        hold.step(target, ctl.cmd, m.heading);   // walking with the turn axis centred: keep the heading
         if (fresh && m.grav[2] > FALL_Z) {
           finish(FELL);                    // the legs keep the last goal
           wrote = true;

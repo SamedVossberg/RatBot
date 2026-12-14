@@ -401,6 +401,25 @@ mode takes the standing body motion from 0.17 to 0.001 rad/s and costs nothing
 measurable in starting, speed or pivots. The status replies carry the stand
 level (field 19: 0 parked, 10 walking).
 
+**Heading hold.** Walking with the stick's turn axis centred, the robot keeps
+its heading: it turns by 2 rad/s per radian of heading error (at most
+0.5 rad/s) towards the heading (from the BNO085's game rotation vector) it had when
+the walk started or the last turn ended. The policy only sees the turn rate,
+so without this the robot drifts off its line. In simulation (128 robots,
+the 3.2 s after a turn) the heading drifted 10.7° on flat ground and 17.8° up
+a 10° slope; with the hold 0.9° and 3.8°, and turns end where you leave them.
+Up the slope 25 instead of 18 of 128 robots fell: held robots keep to the
+steeper line, and the policy was not trained with the hold (a softer hold,
+gain 1 and at most 0.25 rad/s, kept 5.7° with 23 falls). It is off while
+standing (stand mode still parks), while you
+turn, and until the turn command has died down after a turn, so the robot
+keeps the heading it ends a turn with. The steering knob's line then reads
+`hold` and the heading error (+ left); the status replies carry both
+(fields 46 and 47, 0.01°). `GAIN` and `MAX` are in
+`firmware/ratbot_robot/include/headingHold.h` (`GAIN` 0 turns it off). The
+game rotation vector has no magnetometer, so its yaw drifts slowly; the hold
+only uses it for the seconds of one straight stretch.
+
 It refuses to start, and the log says why, when torque is off, a leg probe is
 running, no BNO085 answers, the IMU is silent, the robot is tilted more than
 32°, or the legs have no commanded pose.

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "headingHold.h"
 #include "joystickControl.h"
 #include "joystickGolden.h"
 
@@ -89,6 +90,36 @@ int main() {
     while (st.level > 0 && n < 500) st.tick(zero, tilt, f1), ++n;
     assert(st.level == 0 && st.cmd[0] == 0.0f);
     printf("stand mode: parked %d ticks after the stick centred\n", n);
+  }
+  // Heading hold.
+  {
+    heading::Hold hd;
+    const float still[2] = {0.0f, 0.0f}, turning[2] = {0.0f, 0.6f}, settled[2] = {0.0f, 0.01f};
+    float tg[2] = {0.3f, 0.0f};
+    hd.step(tg, still, 1.0f);              // walking off with the turn axis centred: holds the yaw it starts at
+    assert(hd.engaged && tg[1] == 0.0f);
+    tg[1] = 0.0f;
+    hd.step(tg, still, 0.9f);              // drifted right by 0.1 rad: turns left
+    assert(fabsf(tg[1] - heading::GAIN * 0.1f) < 1e-5f);
+    tg[1] = 0.0f;
+    hd.step(tg, still, -0.5f);             // far off: at most MAX
+    assert(tg[1] == heading::MAX);
+    hd.heading = 3.1f;
+    tg[1] = 0.0f;
+    hd.step(tg, still, -3.1f);             // across +-pi: the short way (0.08 rad right), not 6.2 rad left
+    assert(tg[1] < 0.0f && tg[1] > -0.2f);
+    float steer[2] = {0.3f, -0.4f};
+    hd.step(steer, still, 0.0f);           // the operator turns: off, the stick's turn untouched
+    assert(!hd.engaged && steer[1] == -0.4f);
+    tg[1] = 0.0f;
+    hd.step(tg, turning, 0.2f);            // the turn command still dying down: not yet
+    assert(!hd.engaged && tg[1] == 0.0f);
+    hd.step(tg, settled, 0.25f);           // died down: holds the heading the turn ended with
+    assert(hd.engaged && hd.heading == 0.25f && tg[1] == 0.0f);
+    float stop[2] = {0.0f, 0.0f};
+    hd.step(stop, still, 1.0f);            // stick centred: off, so stand mode can park
+    assert(!hd.engaged && stop[1] == 0.0f);
+    printf("heading hold: checks passed\n");
   }
   printf("all checks passed\n");
   return 0;

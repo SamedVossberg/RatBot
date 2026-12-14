@@ -141,6 +141,8 @@ class PanelTests(unittest.TestCase):
         self.pose.stage = 'standing'
         self.assertEqual(self.panel._knob_status(None, self.pose), 'I: start 3D control')
         self.assertEqual(self.panel._knob_status(walk, self.pose), '+0.31 m/s  -0.42 rad/s')
+        walk.status = {'needs_neutral': False, 'command': (0.31, 0.07), 'heading_hold': True, 'heading_error': 2.4}
+        self.assertEqual(self.panel._knob_status(walk, self.pose), '+0.31 m/s  hold +2°')
         walk.status = {'needs_neutral': True, 'command': (0.0, 0.0)}
         self.assertEqual(self.panel._knob_status(walk, self.pose), 'Centre it to walk')
         walk.wanted = False

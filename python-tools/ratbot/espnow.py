@@ -115,7 +115,9 @@ def decode_reply(values):
                 # The IMU task's searches that found no BNO085, and the times it closed a silent one and looked for
                 # it again (0 from firmware before them, which only looked once, at boot).
                 'imu_searches': values[44] if values[33] else None,
-                'imu_reopens': values[45] if values[33] else None}
+                'imu_reopens': values[45] if values[33] else None,
+                # Heading hold (walking with the turn axis centred): holding, and its heading error (deg, + left).
+                'heading_hold': bool(values[46]), 'heading_error': (values[47] - 32768) / 100.0}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:
