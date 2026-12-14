@@ -328,7 +328,8 @@ and turn rate the robot reports. The small square in its centre is the robot's
 deadzone. **I** still starts and stops 3D control.
 
 The walking policy runs on the robot, not the laptop: every 20 ms the robot's
-BNO085 gyro and gravity and the latest stick go through an 18-64-64-8 network
+last four BNO085 gyro and gravity readings (80 ms) and the latest stick go
+through a 36-64-64-8 network
 in fixed point (the ESP32-C3 has no FPU; the status replies carry the time it
 takes, not yet measured on the robot), and every 5 ms
 the eight leg goals go out at P gain 400 with the servos' profile off. The
@@ -356,19 +357,32 @@ It refuses to start, and the log says why, when torque is off, a leg probe is
 running, no BNO085 answers, the IMU is silent, the robot is tilted more than
 32°, or the legs have no commanded pose.
 
-Simulation results of the deployed policy (`robot/rl`, `Rat-Joystick-IMU`,
-run `2026-12-10_11-14-02_joystick_imu_gpu1`, update 3750; 672 episodes on
-the silicone model), not yet tried on the robot:
+The deployed policy is the second one (`robot/rl`, `Rat-Joystick-IMU-v2`, run
+`2026-12-11_12-43-25_joystick_imu_v2_br1p0_gpu1`, update 4500). It was
+trained for servos up to 2.2 times as stiff as the model's, up to 15 ms of
+command delay, a level body and a roll/pitch rate cost. It trades speed and
+turning for fewer falls. Simulation results on the silicone model, in a test
+that draws the servos' P gain at 0.8 to 2.2 times the model's and 0 to 15 ms
+of delay (32 trials per scenario), next to the first policy (update 3750 of
+`Rat-Joystick-IMU`) in the same test. Not yet tried on the robot:
 
-| | |
-|---|---|
-| Top speed (0.6 m/s asked) | 0.51 m/s |
-| Yaw achieved over asked: arcs, pivots | 0.80, 0.78 |
-| Turn response, p95 | 0.52 s |
-| Reverse speed ratio | 0.91 |
-| Uphill, 5° / 10°: speed ratio | 0.93 / 0.92 |
-| Downhill, 5° / 10°: speed ratio | 1.07 / 1.16 |
-| Falls | 6 of 672, 3 of them uphill at 10° |
+| | Deployed (v2, 4500) | First (v1, 3750) |
+|---|---|---|
+| Falls, flat and slopes up to 10° | 14 of 672 | 81 of 672 |
+| Falls, servos twice as stiff | 4 of 128 | 51 of 128 |
+| Speed over asked at 0.3 m/s (servos twice as stiff) | 1.12 (1.35) | 1.27 (1.51) |
+| Top speed (0.6 m/s asked) | 0.48 m/s | 0.58 m/s |
+| Speed ratio slow (0.1 m/s), reverse | 1.14, 0.81 | 1.05, 0.92 |
+| Yaw achieved over asked: arcs, pivots | 0.64, 0.52 | 1.14, 1.15 |
+| Turn response, p95 | 0.68 s | 0.42 s |
+| Body roll/pitch rate while walking, RMS | 1.17 rad/s | 1.51 rad/s |
+| Uphill, 4° / 9°: speed ratio | 1.10 / 1.03 | 1.23 / 1.16 |
+| Slopes of 15° and more | mostly falls | mostly falls |
+
+It turns right more weakly than left: at full stick an arc to the right
+reaches 0.30 of the asked turn rate (left 1.01), a pivot 0.58 (left 0.85).
+The first policy runs on the same firmware: to go back to it, restore
+`include/joystickPolicy.h` from commit 3927d38 and flash.
 
 **Hardware.** An Adafruit BNO085 breakout (4754) on the frame under the IMU
 cover, on the I2C bus the fuel gauge uses (STEMMA QT / Qwiic cable), at
