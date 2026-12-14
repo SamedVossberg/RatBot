@@ -43,6 +43,36 @@ pick the fitted design and press R to record it. `--legs Q8` or
 robot on its feet and press **T** to stand up, **T** again to crouch. See
 [Leg designs](docs/leg_designs.md) for how the sweeps are kept safe.
 
+### Xbox controller
+
+Pair the controller with the laptop (Bluetooth or USB) before starting the
+GUI; it is picked up at startup. The controls panel then lists each action's
+controller button next to its key, and the keys keep working. With the
+biomimetic legs:
+
+| Controller | Key | Action |
+|---|---|---|
+| Left stick | W/A/S/D, Q/E | Walk and steer: the selected gait while standing, and in 3D control what the steering knob does |
+| **A** | T | Stand up / lie down |
+| **B** | F | Get up after a fall |
+| **X** | J | Jump (P gain 400) |
+| **Y** | U | Rear up / lower |
+| **RB** | I | Start / stop 3D control |
+| **LB** | G | Trots / learned gaits |
+| **View** | B | Battery level |
+| **Menu** | Esc | Exit and release torque |
+
+The high jump (K) stays on the keyboard. The Q8 legs keep their own layout:
+A switches gait, B shows the battery, X jumps, Y greets, LB resets the gait and
+Menu exits.
+
+The buttons are looked up by name in SDL's game controller mapping, since
+their numbers differ between platforms: on macOS RB is button 10 and button 7
+is a click of the left stick, while Windows' XInput numbers RB 5 and Menu 7.
+Other pads SDL knows (other Xbox models, PlayStation) get the same layout. The
+controller keeps driving the robot while another window has the focus; the
+keys need the GUI window.
+
 ### Learned gaits (biomimetic legs)
 
 While the robot stands, **G** steps through eight gaits, and only while it is
@@ -312,7 +342,7 @@ stick: push forward to walk (up to 0.6 m/s), back to walk backward (up to
 0.25 m/s), sideways to turn (up to 1 rad/s, a pivot with the stick centred
 vertically, an arc otherwise). Centre the stick once after the ease; until
 then the legs stand still. **I** again slows it to a stop and the GUI
-eases the legs back to the standing pose. Without a joystick, W/S and A/D push
+eases the legs back to the standing pose. While held, W/S and A/D push
 the stick halfway (about 0.22 m/s and 0.37 rad/s). Pressing **I** while not
 standing reads the IMU once and logs its gravity and gyro readings without
 moving anything.

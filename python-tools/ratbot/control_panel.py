@@ -3,7 +3,7 @@ from pathlib import Path
 import pygame
 import eth_theme as eth
 from calibration_panel import CalibrationPanel
-from control_config import KEYBOARD_MAPPING
+from control_config import KEYBOARD_MAPPING, action_labels
 from leg_designs import DEFAULT_DESIGN, design_for
 from pose_preview import DESCRIPTIONS, PREVIEW_SIZE, make_preview, preview_key
 from startup_panel import StartupPanel, diagnosis_body
@@ -23,6 +23,12 @@ STAGE_TITLES = {'released': 'Legs released', 'measuring': 'Reading the joints',
                 'capping': 'Setting servo output', 'rising': 'Standing up', 'standing': 'Standing',
                 'lowering': 'Lying down', 'crouched': 'Crouched', 'checking': 'Checking the joints'}
 DOUBLE_CLICK_S = 0.4
+# The left stick in the controls' controller column: where it is pushed (x right, y up).
+STICK_FORWARD, STICK_BACKWARD = ((0, 1),), ((0, -1),)
+STICK_TURN, STICK_CURVE = ((-1, 0), (1, 0)), ((-0.7, 0.7), (0.7, 0.7))
+STICK_ANY = ((0, 1), (0, -1), (-1, 0), (1, 0))
+# Centre of the controller column in the controls panel.
+PAD_X = 352
 
 
 class ControlPanel:
@@ -36,6 +42,7 @@ class ControlPanel:
         self.calibration_view = CalibrationPanel()
         self.startup_view = StartupPanel()
         self._joystick, self._mapping = use_joystick, joystick_mapping
+        self._pad = {}
         self._standing = {}
         self.controls = self._make_controls(use_joystick, joystick_mapping, design_for(design_key))
         self.startup_controls = self._make_startup_controls()
@@ -154,18 +161,21 @@ class ControlPanel:
         panel = pygame.Surface((398, 564))
         panel.fill(eth.PANEL)
         self._text(panel, 'CONTROLS', 20, eth.ACCENT, (24, 24))
-        self._text(panel, 'Joystick + keyboard' if joystick else 'Keyboard', 32, eth.TEXT_PRIMARY, (24, 53))
+        self._text(panel, 'Keyboard + controller' if joystick else 'Keyboard', 32, eth.TEXT_PRIMARY, (24, 53))
         walks = design is None or design.supports_gaits
+        # Each action's controller button, next to its key; the walking rows show the left stick.
+        self._pad = action_labels(mapping, per_leg=not walks) if joystick else {}
         move = KEYBOARD_MAPPING['movement']
         keys = lambda names: '/'.join(pygame.key.name(move[n]).upper() for n in names)
-        head_row = ('LEFT/RIGHT', 'Turn head')
+        head_row = ('LEFT/RIGHT', 'Turn head', None)
         if not walks:
             # Gaits and the sit/greet poses were built for a single leg model;
             # legs whose hind pair differs get the per-leg stand-up, rearing (U)
             # and test trot, the head, and nothing single-model.
-            rows = [(keys(('forward',)), 'Walk (selected gait)'), (keys(('backward',)), 'Walk backward'),
-                    (keys(('left', 'right')), 'Turn on the spot'),
-                    (keys(('forward_left', 'forward_right')), 'Curve left / right'), head_row]
+            rows = [(keys(('forward',)), 'Walk (selected gait)', STICK_FORWARD),
+                    (keys(('backward',)), 'Walk backward', STICK_BACKWARD),
+                    (keys(('left', 'right')), 'Turn on the spot', STICK_TURN),
+                    (keys(('forward_left', 'forward_right')), 'Curve left / right', STICK_CURVE), head_row]
             actions = [('stand', 'Stand up / lie down'), ('get_up', 'Get up after a fall'), ('rear', 'Rear up / lower'),
                        ('jump', 'Jump (P400)'), ('high_jump', 'High jump (P800)'),
                        ('imu_walk', '3D control: stick + IMU'),
@@ -173,12 +183,9 @@ class ControlPanel:
                        ('centre_head', 'Centre head'),
                        ('swap_head', 'Swap head left/right'), ('change_legs', 'Change legs'),
                        ('battery', 'Battery level'), ('exit', 'Exit / release torque')]
-        elif joystick:
-            rows = [('Stick', 'Move / turn'), head_row]
         else:
-            rows = [(keys(('forward', 'left', 'backward', 'right')), 'Move / turn'),
-                    (keys(('forward_left', 'forward_right')), 'Forward with turn'), head_row]
-        if walks:
+            rows = [(keys(('forward', 'left', 'backward', 'right')), 'Move / turn', STICK_ANY),
+                    (keys(('forward_left', 'forward_right')), 'Forward with turn', STICK_CURVE), head_row]
             actions = [
                 ('sit', 'Sit down / stand up'), ('rear', 'Rear up / lower'),
                 ('switch_gait', 'Switch gait'), ('change_legs', 'Change legs'),
@@ -188,27 +195,48 @@ class ControlPanel:
                 ('exit', 'Exit / release torque'),
             ]
         for action, description in actions:
-            keyboard_only = ('sit', 'rear', 'exit', 'stand', 'get_up', 'centre_head', 'swap_head')
-            if (joystick and action not in keyboard_only) and walks:
-                button = (mapping or {}).get('actions', {}).get(action)
-                if button is None:
-                    continue
-                key = f'Btn {button}'
-            else:
-                key = pygame.key.name(KEYBOARD_MAPPING['actions'][action]).upper()
-                key = {'ESCAPE': 'ESC'}.get(key, key)
-            rows.append((key, description))
+            key = pygame.key.name(KEYBOARD_MAPPING['actions'][action]).upper()
+            rows.append(({'ESCAPE': 'ESC'}.get(key, key), description, self._pad.get(action)))
+        if joystick:
+            self._text(panel, 'KEY', 18, eth.TEXT_MUTED, (29, 86))
+            caption = self.fonts[18].render('CONTROLLER', True, eth.TEXT_MUTED)
+            panel.blit(caption, (PAD_X + 26 - caption.get_width(), 86))
         # Tighter rows when the list is long, so the last one clears the hint.
         pitch = min(32, (500 - 109) // max(1, len(rows) - 1))
-        for index, (key, description) in enumerate(rows):
+        for index, (key, description, pad) in enumerate(rows):
             y = 109 + index * pitch
             pose_row = description in ('Sit down / stand up', 'Rear up / lower', 'Stand up / lie down')
             color = eth.POSE_ACCENT if pose_row else eth.TEXT_SECONDARY
-            pygame.draw.rect(panel, eth.CHIP, (20, y - 4, 115, min(29, pitch - 2)), border_radius=5)
+            height = min(29, pitch - 2)
+            pygame.draw.rect(panel, eth.CHIP, (20, y - 4, 115, height), border_radius=5)
             self._text(panel, key, 20, color, (29, y + 2))
             self._text(panel, description, 23, color, (147, y + 1))
-        self._text(panel, 'Click this window to use keyboard controls.', 18, eth.TEXT_MUTED, (24, 537))
+            if joystick and pad:
+                self._pad_button(panel, pad, (PAD_X, y - 4 + height // 2), height, color)
+        hint = ('Keys work once this window has the focus; the controller always.' if joystick
+                else 'Click this window to use keyboard controls.')
+        self._text(panel, hint, 18, eth.TEXT_MUTED, (24 if not joystick else 10, 537))
         return panel
+
+    def _pad_button(self, panel, pad, centre, height, color):
+        """A controller button: round for A/B/X/Y, a pill for the others, or the left stick pushed in
+        ``pad``'s directions."""
+        cx, cy = centre
+        if not isinstance(pad, str):
+            radius = min(10, height // 2)
+            pygame.draw.circle(panel, eth.CHIP, centre, radius)
+            pygame.draw.circle(panel, eth.TEXT_MUTED, centre, radius, 1)
+            for dx, dy in pad:
+                pygame.draw.circle(panel, color, (round(cx + dx * (radius - 4)), round(cy - dy * (radius - 4))), 3)
+            return
+        label = self.fonts[20].render(pad, True, color)
+        if len(pad) == 1:
+            pygame.draw.circle(panel, eth.CHIP, centre, min(11, height // 2))
+        else:
+            width = label.get_width() + 14
+            pygame.draw.rect(panel, eth.CHIP, (cx - width // 2, cy - height // 2, width, height),
+                             border_radius=height // 2)
+        panel.blit(label, (cx - label.get_width() // 2, cy - label.get_height() // 2 + 1))
 
     def draw(self, window, gait, pose, calibration=None, startup=None, head=None, trot=None, imu_walk=None):
         self._head(window, head, startup)
@@ -303,7 +331,7 @@ class ControlPanel:
         walk = self._imu_walk
         if walk is not None and walk.engaged:
             note = (f'3D control: drag the steering knob (or push the stick) to walk and steer; '
-                    f'{self._key("imu_walk")} stops.')
+                    f'{self._control("imu_walk")} stops.')
         elif trot is None:
             note = 'Front and hind legs follow their own models. No trot for these legs.'
         else:
@@ -325,6 +353,11 @@ class ControlPanel:
     def _key(action):
         return pygame.key.name(KEYBOARD_MAPPING['actions'][action]).upper()
 
+    def _control(self, action):
+        """The action's key, and its controller button when it has one: 'I / RB'."""
+        pad = self._pad.get(action)
+        return f'{self._key(action)} / {pad}' if pad else self._key(action)
+
     def _draw_knob(self, window, pose):
         """The steering knob. Its handle shows the stick 3D control sends, whether the knob, the Xbox stick or the
         keys drive it."""
@@ -335,11 +368,11 @@ class ControlPanel:
         self.knob.draw(window, shown, engaged, 'STEERING KNOB', self._knob_status(walk, pose), self.fonts)
 
     def _knob_status(self, walk, pose):
-        start = self._key('imu_walk')
+        start = self._control('imu_walk')
         if walk is None or not walk.engaged:
             if getattr(pose, 'stage', None) == 'standing':
                 return f'{start}: start 3D control'
-            return f'Stand up ({self._key("stand")}), then {start}'
+            return f'Stand up ({self._control("stand")}), then {start}'
         if not walk.wanted or walk.state == 'stopping':
             return 'Stopping...'
         if walk.state == 'off':

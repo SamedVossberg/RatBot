@@ -132,7 +132,7 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(keys.count(pygame.K_i), 1)
         xbox = JOYSTICK_CONFIG['controllers']['Xbox Series X Controller']['buttons']
         self.assertEqual(len(set(xbox.values())), len(xbox))
-        self.assertEqual(JOYSTICK_CONFIG['action_mapping']['imu_walk'], 'side3')
+        self.assertEqual(xbox[JOYSTICK_CONFIG['per_leg_action_mapping']['imu_walk']], 'rightshoulder')
 
 
 if __name__ == '__main__':

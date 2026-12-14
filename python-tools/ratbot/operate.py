@@ -85,7 +85,9 @@ else:
         log.error("No ESP32C3 controller device found.")
         sys.exit(1)
 
-# Start pygame instance
+# Start pygame instance. The controller keeps driving the robot while another
+# window has the focus (by default SDL ignores it then, on macOS too).
+os.environ.setdefault('SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS', '1')
 pygame.init()
 window = pygame.display.set_mode(WINDOW_SIZE)
 pygame.display.set_caption('RatBot - Gaits and poses')
@@ -165,6 +167,7 @@ def load_design(design, remember=True):
                 key = pygame.key.name(KEYBOARD_MAPPING['actions'][action]).upper()
                 log.warning(f"{title} ({key}) disabled: {error}")
     control_panel.set_design(design.key)
+    input_handler.per_leg = not design.supports_gaits      # the controller's button layout
     calibration.fitted_key = design.key
     if remember:
         save_last_design(design.key)
@@ -324,7 +327,7 @@ while True:
         log.info("Leg calibration cancelled.")
         escape_pressed = False
     if (any(event.type == pygame.QUIT for event in events) or escape_pressed
-            or (not calibration.active and input_handler.is_action_pressed('exit'))):
+            or (not calibration.active and input_handler.button_pressed_once('exit', events))):
         break
 
     control_panel.handle_mouse(events)
@@ -354,14 +357,14 @@ while True:
         log.error(transition_error)
 
     # Consume both keys every frame so holding either never repeats a toggle.
-    sit_pressed = input_handler.keyboard_action_pressed_once('sit', events)
-    rear_pressed = input_handler.keyboard_action_pressed_once('rear', events)
-    stand_pressed = input_handler.keyboard_action_pressed_once('stand', events)
-    get_up_pressed = input_handler.keyboard_action_pressed_once('get_up', events)
-    jump_pressed = [a for a in JUMPS if input_handler.keyboard_action_pressed_once(a, events)]
+    # Each also takes its controller button (control_config.py).
+    sit_pressed = input_handler.pressed_once('sit', events)
+    rear_pressed = input_handler.pressed_once('rear', events)
+    stand_pressed = input_handler.pressed_once('stand', events)
+    get_up_pressed = input_handler.pressed_once('get_up', events)
+    jump_pressed = [a for a in JUMPS if input_handler.pressed_once(a, events)]
     jump_pressed = jump_pressed[0] if jump_pressed else None
-    imu_pressed = (input_handler.keyboard_action_pressed_once('imu_walk', events)
-                   or input_handler.button_pressed_once('imu_walk', events))
+    imu_pressed = input_handler.pressed_once('imu_walk', events)
     if stand_up is not None and sit_pressed:
         log.info(f"Sitting is not enabled for {fitted_design.title} legs yet.")
     rear_table_pressed = rear_pressed and stand_up is not None and not calibration.active
@@ -445,7 +448,7 @@ while True:
         # Legs with a per-leg model: stand up / lie down, the slow test trot
         # while standing, and battery. Everything single-model stays off.
         moving_input = input_handler.is_movement_input()
-        switch_pressed = input_handler.keyboard_action_pressed_once('switch_gait', events)
+        switch_pressed = input_handler.pressed_once('switch_gait', events)
         if trot is not None and trot.walking and not moving_input:
             home, ease = trot.stop()
             q8.move_all(home, ease, False)

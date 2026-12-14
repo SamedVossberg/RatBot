@@ -21,7 +21,7 @@ from helpers import Q8Logger
 class InputHandler:
     """Unified input handler for both keyboard and joystick."""
 
-    def __init__(self, use_joystick=False, joystick=None, joystick_mapping=None):
+    def __init__(self, use_joystick=False, joystick=None, joystick_mapping=None, per_leg=False):
         """
         Initialize input handler.
 
@@ -29,11 +29,19 @@ class InputHandler:
             use_joystick: bool, True to use joystick mode
             joystick: pygame.joystick.Joystick object (if using joystick)
             joystick_mapping: dict from get_joystick_mapping() (if using joystick)
+            per_leg: bool, the fitted legs have a per-leg model: their own button layout
         """
         self.use_joystick = use_joystick
         self.joystick = joystick
         self.joystick_mapping = joystick_mapping
+        self.per_leg = per_leg
         self._held_action_keys = set()
+
+    def _buttons(self):
+        """Action -> joystick button, in the fitted legs' layout."""
+        if not (self.use_joystick and self.joystick_mapping):
+            return {}
+        return self.joystick_mapping.get('per_leg_actions' if self.per_leg else 'actions', {})
 
     def keyboard_action_pressed_once(self, action_name, events):
         """One toggle per key press, also when a joystick is connected."""
@@ -52,20 +60,26 @@ class InputHandler:
 
     def button_pressed_once(self, action_name, events):
         """True on a press of the joystick button mapped to action_name (JOYSTICK_CONFIG action_mapping)."""
-        button = (self.joystick_mapping or {}).get('actions', {}).get(action_name)
-        return (self.use_joystick and button is not None and
+        button = self._buttons().get(action_name)
+        return (button is not None and
                 any(event.type == pygame.JOYBUTTONDOWN and event.button == button for event in events))
+
+    def pressed_once(self, action_name, events):
+        """One press of the action's key or of its joystick button."""
+        key = self.keyboard_action_pressed_once(action_name, events)    # always: it tracks held keys
+        return key or self.button_pressed_once(action_name, events)
 
     def stick(self):
         """The left stick as 3D control sends it: (x right, y forward), -1..1, raw (the robot applies the
-        deadzone). Without a joystick, W/A/S/D push it KEYBOARD_STICK of the way."""
-        if self.use_joystick:
-            axes = self.joystick_mapping['axes'] if self.joystick_mapping else {'horizontal': 0, 'vertical': 1}
-            return (self.joystick.get_axis(axes['horizontal']), -self.joystick.get_axis(axes['vertical']))
+        deadzone). W/A/S/D, while held, push it KEYBOARD_STICK of the way instead."""
         keys = pygame.key.get_pressed()
         move = KEYBOARD_MAPPING['movement']
-        return ((int(keys[move['right']]) - int(keys[move['left']])) * KEYBOARD_STICK,
-                (int(keys[move['forward']]) - int(keys[move['backward']])) * KEYBOARD_STICK)
+        x = int(keys[move['right']]) - int(keys[move['left']])
+        y = int(keys[move['forward']]) - int(keys[move['backward']])
+        if self.use_joystick and self.joystick is not None and not (x or y):
+            axes = self.joystick_mapping['axes'] if self.joystick_mapping else {'horizontal': 0, 'vertical': 1}
+            return (self.joystick.get_axis(axes['horizontal']), -self.joystick.get_axis(axes['vertical']))
+        return (x * KEYBOARD_STICK, y * KEYBOARD_STICK)
 
     def get_movement_direction(self):
         """
@@ -75,8 +89,9 @@ class InputHandler:
             str: Direction command string or None if no input
                 For joystick: Can return 12 different commands (f, b, l, r, fl_0.75, fl_0.5, etc.)
                 For keyboard: Returns 6 basic commands (f, b, l, r, fl, fr)
+                The keys count while the joystick's stick is centred.
         """
-        if self.use_joystick:
+        if self.use_joystick and self.joystick is not None:
             pygame.event.pump()
             axes = self.joystick_mapping['axes'] if self.joystick_mapping else {
                 'horizontal': 0, 'vertical': 1, 'deadzone': 0.1
@@ -87,24 +102,25 @@ class InputHandler:
             axis1 = apply_deadzone(self.joystick.get_axis(axes['vertical']), deadzone)
 
             # Use analog mode for joystick to get full range of commands
-            return get_joystick_direction(axis0, axis1, analog_mode=True)
-        else:
-            # Keyboard mode - map to basic commands
-            keys = pygame.key.get_pressed()
-            # Map keyboard to closest trajectory equivalents
-            if keys[KEYBOARD_MAPPING['movement']['forward']]:
-                return 'f'
-            elif keys[KEYBOARD_MAPPING['movement']['backward']]:
-                return 'b'
-            elif keys[KEYBOARD_MAPPING['movement']['left']]:
-                return 'l'
-            elif keys[KEYBOARD_MAPPING['movement']['right']]:
-                return 'r'
-            elif keys[KEYBOARD_MAPPING['movement']['forward_left']]:
-                return 'fl_0.75'  # Map to moderate forward-left turn
-            elif keys[KEYBOARD_MAPPING['movement']['forward_right']]:
-                return 'fr_0.75'  # Map to moderate forward-right turn
-            return None
+            direction = get_joystick_direction(axis0, axis1, analog_mode=True)
+            if direction:
+                return direction
+        # Keyboard (also while the joystick's stick is centred) - map to basic commands
+        keys = pygame.key.get_pressed()
+        # Map keyboard to closest trajectory equivalents
+        if keys[KEYBOARD_MAPPING['movement']['forward']]:
+            return 'f'
+        elif keys[KEYBOARD_MAPPING['movement']['backward']]:
+            return 'b'
+        elif keys[KEYBOARD_MAPPING['movement']['left']]:
+            return 'l'
+        elif keys[KEYBOARD_MAPPING['movement']['right']]:
+            return 'r'
+        elif keys[KEYBOARD_MAPPING['movement']['forward_left']]:
+            return 'fl_0.75'  # Map to moderate forward-left turn
+        elif keys[KEYBOARD_MAPPING['movement']['forward_right']]:
+            return 'fr_0.75'  # Map to moderate forward-right turn
+        return None
 
     def head_direction(self):
         """-1 while the left arrow is held, +1 for the right arrow, else 0."""
@@ -128,20 +144,17 @@ class InputHandler:
             action_name: str, action name ('greet', 'battery', 'switch_gait', etc.)
 
         Returns:
-            bool: True if action is pressed
+            bool: True if action is pressed (its joystick button or its key)
         """
-        if self.use_joystick:
+        button = self._buttons().get(action_name)
+        if button is not None and self.joystick is not None:
             pygame.event.pump()
-            if self.joystick_mapping and action_name in self.joystick_mapping['actions']:
-                button_num = self.joystick_mapping['actions'][action_name]
-                return self.joystick.get_button(button_num)
-            return False
-        else:
-            # Keyboard mode
-            keys = pygame.key.get_pressed()
-            if action_name in KEYBOARD_MAPPING['actions']:
-                return keys[KEYBOARD_MAPPING['actions'][action_name]]
-            return False
+            if self.joystick.get_button(button):
+                return True
+        keys = pygame.key.get_pressed()
+        if action_name in KEYBOARD_MAPPING['actions']:
+            return bool(keys[KEYBOARD_MAPPING['actions'][action_name]])
+        return False
 
 
 def detect_and_init_joystick():

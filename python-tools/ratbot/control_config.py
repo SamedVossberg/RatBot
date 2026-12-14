@@ -88,20 +88,43 @@ JOYSTICK_CONFIG = {
                 "side2": 9
             }
         },
+        # Named by SDL's game controller layout instead of numbered: the
+        # numbers depend on the driver. On macOS RB is button 10 and 7 is the
+        # left stick's click; under XInput (Windows) RB is 5 and 7 is Menu.
         "Xbox Series X Controller": {
             "axes": {
-                "horizontal": 0,
-                "vertical": 1,
+                "horizontal": "leftx",
+                "vertical": "lefty",
                 "deadzone": 0.1
             },
             "buttons": {
-                "top": 3,
-                "bottom": 0,
-                "left": 2,
-                "right": 1,
-                "side1": 4,
-                "side2": 7,
-                "side3": 5
+                "top": "y",
+                "bottom": "a",
+                "left": "x",
+                "right": "b",
+                "side1": "leftshoulder",
+                "side2": "start",
+                "side3": "rightshoulder",
+                "side4": "back"
+            }
+        },
+        # Any other pad SDL knows (other Xbox models, PlayStation, ...): SDL
+        # gives it the Xbox layout.
+        "Game controller": {
+            "axes": {
+                "horizontal": "leftx",
+                "vertical": "lefty",
+                "deadzone": 0.1
+            },
+            "buttons": {
+                "top": "y",
+                "bottom": "a",
+                "left": "x",
+                "right": "b",
+                "side1": "leftshoulder",
+                "side2": "start",
+                "side3": "rightshoulder",
+                "side4": "back"
             }
         },
         "Generic Controller": {
@@ -124,16 +147,34 @@ JOYSTICK_CONFIG = {
         "min_axes": 2,
         "min_buttons": 6
     },
+    # Legs that walk the Q8 gaits.
     "action_mapping": {
         "greet": "top",
         "battery": "right",
         "switch_gait": "bottom",
         "jump": "left",
         "reset": "side1",
-        "exit": "side2",
-        "imu_walk": "side3"
+        "exit": "side2"
+    },
+    # Legs with a per-leg model (biomimetic): stand up, 3D control on the stick.
+    "per_leg_action_mapping": {
+        "stand": "bottom",
+        "get_up": "right",
+        "jump": "left",
+        "rear": "top",
+        "switch_gait": "side1",
+        "imu_walk": "side3",
+        "battery": "side4",
+        "exit": "side2"
     }
 }
+
+# SDL game controller names: how the controls panel labels them, and their
+# numbers under XInput, for an Xbox pad SDL has no mapping for.
+PAD_LABELS = {'a': 'A', 'b': 'B', 'x': 'X', 'y': 'Y', 'leftshoulder': 'LB', 'rightshoulder': 'RB',
+              'back': 'VIEW', 'start': 'MENU'}
+XINPUT_NUMBERS = {'a': 'b0', 'b': 'b1', 'x': 'b2', 'y': 'b3', 'leftshoulder': 'b4', 'rightshoulder': 'b5',
+                  'back': 'b6', 'start': 'b7', 'leftx': 'a0', 'lefty': 'a1'}
 
 # Movement control settings (universal for all joysticks)
 JOYSTICK_MOVEMENT = {
@@ -190,7 +231,10 @@ def get_joystick_mapping(joystick):
     Layer 1: Action → Physical Position (e.g., 'greet' → 'top')
     Layer 2: Physical Position → Button Number (e.g., 'top' → 2 for Joycon, 0 for GPDWIN)
 
-    If joystick is not recognized but meets minimum requirements, falls back to GPDWIN mapping.
+    Buttons named by SDL ('a', 'rightshoulder') take this pad's numbers from SDL's
+    game controller mapping. A pad SDL knows but the config does not list gets the
+    'Game controller' layout; any other one that meets the minimum requirements
+    falls back to the Generic Controller mapping.
 
     Args:
         joystick: pygame.joystick.Joystick object
@@ -201,7 +245,9 @@ def get_joystick_mapping(joystick):
                 'name': str,
                 'axes': dict,
                 'buttons': dict,      # Physical position → button number
-                'actions': dict,      # Action → button number (resolved)
+                'actions': dict,      # Action → button number (resolved), Q8 legs
+                'per_leg_actions': dict,  # the same for legs with a per-leg model
+                'labels': dict,       # Button number → its name on the pad ('A', 'RB', 'Btn 4')
                 'recognized': bool
             }
         None if joystick not supported or config not loaded
@@ -210,34 +256,79 @@ def get_joystick_mapping(joystick):
         return None
 
     joystick_name = joystick.get_name()
-    controller_config = None
-    recognized = False
+    controllers = JOYSTICK_CONFIG['controllers']
+    sdl = sdl_mapping(joystick)
 
     # Check if we have a config for this specific controller
-    if joystick_name in JOYSTICK_CONFIG['controllers']:
-        controller_config = JOYSTICK_CONFIG['controllers'][joystick_name]
-        recognized = True
-    else:
+    if joystick_name in controllers:
+        controller_config, recognized = controllers[joystick_name], True
+    elif sdl:
+        controller_config, recognized = controllers['Game controller'], True
+    elif 'Generic Controller' in controllers:
         # Fall back to Generic Controller mapping for unrecognized controllers
-        if 'Generic Controller' in JOYSTICK_CONFIG['controllers']:
-            controller_config = JOYSTICK_CONFIG['controllers']['Generic Controller']
-            recognized = False  # Using generic fallback
-        else:
+        controller_config, recognized = controllers['Generic Controller'], False
+    else:
+        return None
+
+    # Buttons and axes given by SDL name become this pad's numbers.
+    def number(entry, kind):
+        if isinstance(entry, int):
+            return entry
+        source = sdl.get(entry, '') if sdl else XINPUT_NUMBERS.get(entry, '')
+        return int(source[1:]) if source[:1] == kind and source[1:].isdigit() else None
+
+    buttons, labels = {}, {}
+    for position, entry in controller_config['buttons'].items():
+        button = number(entry, 'b')
+        if button is not None:
+            buttons[position] = button
+            labels[button] = PAD_LABELS.get(entry, f'Btn {button}')
+    axes = dict(controller_config['axes'])
+    for axis in ('horizontal', 'vertical'):
+        axes[axis] = number(axes[axis], 'a')
+        if axes[axis] is None:
+            Q8Logger.warning(f"Joystick '{joystick_name}': no {axis} axis for the left stick")
             return None
 
     # Build action-to-button mapping using two-layer lookup
-    action_buttons = {}
-    for action, position in JOYSTICK_CONFIG['action_mapping'].items():
-        if position in controller_config['buttons']:
-            action_buttons[action] = controller_config['buttons'][position]
+    def actions(mapping):
+        return {action: buttons[position] for action, position in mapping.items() if position in buttons}
 
     return {
         'name': joystick_name,
-        'axes': controller_config['axes'],
-        'buttons': controller_config['buttons'],  # Physical position mapping
-        'actions': action_buttons,                # Logical action mapping
+        'axes': axes,
+        'buttons': buttons,                       # Physical position mapping
+        'actions': actions(JOYSTICK_CONFIG['action_mapping']),  # Logical action mapping
+        'per_leg_actions': actions(JOYSTICK_CONFIG['per_leg_action_mapping']),
+        'labels': labels,                         # Button number -> its name on the pad
         'recognized': recognized
     }
+
+
+def sdl_mapping(joystick):
+    """SDL's game controller mapping for this pad ({'a': 'b0', 'leftx': 'a0', ...}),
+    or {} when SDL does not know the pad or pygame lacks the controller module."""
+    try:
+        from pygame._sdl2 import controller
+        controller.init()
+        if not controller.is_controller(joystick.get_id()):
+            return {}
+        pad = controller.Controller.from_joystick(joystick)
+        try:
+            return pad.get_mapping()
+        finally:
+            pad.quit()      # the joystick itself stays open
+    except (ImportError, AttributeError, RuntimeError, pygame.error):
+        return {}
+
+
+def action_labels(mapping, per_leg):
+    """Action -> the name of its button on the pad, for the controls panel."""
+    if not mapping:
+        return {}
+    labels = mapping.get('labels', {})
+    actions = mapping.get('per_leg_actions' if per_leg else 'actions', {})
+    return {action: labels.get(button, f'Btn {button}') for action, button in actions.items()}
 
 
 def apply_deadzone(value, deadzone):
