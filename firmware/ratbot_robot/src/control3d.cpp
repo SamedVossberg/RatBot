@@ -3,6 +3,7 @@
 
 #include <Adafruit_BNO08x.h>
 #include <Wire.h>
+#include <esp_system.h>
 
 #include "bodyTilt.h"
 #include "joystickControl.h"
@@ -13,6 +14,9 @@ namespace {
 
 const uint32_t IMU_PERIOD_US = 5000;   // both reports at 200 Hz, as trained
 const uint32_t IMU_STALE_MS = 50;      // a report older than this stops the walk
+const uint32_t IMU_REENABLE_MS = 200;  // no report this long: enable the reports again
+const uint32_t IMU_RESET_MS = 500;     // still none: reset the BNO085, and again every IMU_RESET_EVERY_MS
+const uint32_t IMU_RESET_EVERY_MS = 1000;
 const uint32_t LINK_EXPIRY_MS = 150;   // a stick older than this counts as centred, and must be centred again
 const uint32_t LINK_STOP_MS = 1000;    // no stick for this long: slow to a stop and hand back
 const uint32_t STATUS_MS = 200;
@@ -48,6 +52,9 @@ SemaphoreHandle_t bus = nullptr;
 Sender send = nullptr;
 Adafruit_BNO08x bno(-1);
 uint8_t imuAddr = 0;
+// Written by the IMU task, sent in the status replies: report gaps past IMU_STALE_MS and the longest gap (ms), the
+// watchdog's kicks, and the resets the BNO085 reported (the watchdog's included).
+volatile uint16_t imuDropouts = 0, imuLongestGap = 0, imuReenables = 0, imuResetsAsked = 0, imuResets = 0;
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;   // imu, stick and the requests below
 Imu imu;
@@ -71,12 +78,26 @@ void enableReports() {
   if (!ok) Serial.println("[IMU] Could not enable the BNO085 reports");
 }
 
+uint16_t sat(uint32_t v) { return static_cast<uint16_t>(v > 65535 ? 65535 : v); }
+
 void imuTask(void*) {
   sh2_SensorValue_t ev;
+  uint32_t last = millis();          // the last report
+  uint32_t due = IMU_REENABLE_MS;    // quiet this long after it: the watchdog's next kick
   for (;;) {
-    if (bno.wasReset()) enableReports();
+    if (bno.wasReset()) {
+      imuResets = imuResets + 1;
+      enableReports();
+    }
     for (int n = 0; n < 8 && bno.getSensorEvent(&ev); ++n) {
       float c[3], b[3];
+      if (ev.sensorId == SH2_GAME_ROTATION_VECTOR || ev.sensorId == SH2_GYROSCOPE_CALIBRATED) {
+        const uint32_t now = millis(), gap = now - last;
+        if (gap > IMU_STALE_MS) imuDropouts = imuDropouts + 1;
+        if (gap > imuLongestGap) imuLongestGap = sat(gap);
+        last = now;
+        due = IMU_REENABLE_MS;
+      }
       if (ev.sensorId == SH2_GAME_ROTATION_VECTOR) {
         // Gravity (world -z) in chip axes: the quaternion turns chip axes into the world's (z up).
         const auto& q = ev.un.gameRotationVector;
@@ -97,6 +118,22 @@ void imuTask(void*) {
         memcpy(imu.gyro, b, sizeof(b));
         imu.gyroMs = millis();
         portEXIT_CRITICAL(&lock);
+      }
+    }
+    // Watchdog: the BNO085 has gone quiet on the robot (2026-12-14). Enable the reports again; if that does not bring
+    // them back, reset it with the packet begin_I2C sends (the reset then shows in wasReset). Reopening the driver
+    // instead could leave it without a session, and the next read would crash.
+    if (millis() - last > due) {
+      if (due == IMU_REENABLE_MS) {
+        imuReenables = imuReenables + 1;
+        Serial.printf("[IMU] No report for %lu ms: enabling the reports again\n", millis() - last);
+        enableReports();
+        due = IMU_RESET_MS;
+      } else {
+        imuResetsAsked = imuResetsAsked + 1;
+        Serial.printf("[IMU] No report for %lu ms: resetting the BNO085\n", millis() - last);
+        sh2_devReset();
+        due += IMU_RESET_EVERY_MS;
       }
     }
     vTaskDelay(pdMS_TO_TICKS(2));
@@ -125,7 +162,7 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
   d[14] = late;
   d[15] = seq;
   const uint32_t age = now - min(m.gyroMs, m.gravMs);
-  d[16] = static_cast<uint16_t>(age > 65535 ? 65535 : age);
+  d[16] = sat(age);
   d[17] = needNeutral;
   d[18] = imuAddr;
   d[19] = static_cast<uint16_t>(ctl.level);   // stand mode: 0 parked, jp::GATE_FADE walking
@@ -134,6 +171,13 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
     d[22 + i] = enc(tilt.measured[i], 100.0f); // the IMU's since the tilt stance
     d[24 + i] = enc(tilt.trim[i], 100.0f);
   }
+  d[26] = esp_reset_reason();                  // why the robot last started (esp_reset_reason_t): 9 brownout
+  d[27] = sat(now / 1000);                     // s since then
+  d[28] = imuDropouts;
+  d[29] = imuLongestGap;
+  d[30] = imuReenables;
+  d[31] = imuResetsAsked;
+  d[32] = imuResets;
   send(d);
   worstUs = 0;
 }
@@ -343,6 +387,7 @@ void begin(q8Dynamixel& robot, SemaphoreHandle_t busMutex, Sender sender) {
     }
   }
   if (imuAddr) {
+    bno.wasReset();        // the reset begin_I2C asked for; later ones count in imuResets
     enableReports();
     Serial.printf("[IMU] BNO085 at 0x%02X\n", imuAddr);
     xTaskCreate(imuTask, "IMU", 4096, nullptr, 2, nullptr);

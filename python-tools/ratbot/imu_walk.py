@@ -36,6 +36,17 @@ REASONS = {
     11: 'the legs are not in the standing pose',
 }
 FELL = 4
+IMU_STALE = 3
+# esp_reset_reason_t (ESP-IDF 4.4): why the robot last started.
+RESETS = {0: 'unknown', 1: 'power-on', 2: 'reset pin', 3: 'software restart', 4: 'crash', 5: 'interrupt watchdog',
+          6: 'task watchdog', 7: 'watchdog', 8: 'deep sleep', 9: 'brownout', 10: 'SDIO'}
+BROWNOUT = 9
+
+
+def restart(reply):
+    """Why the robot last started, from a TAG_JOY reply."""
+    why = RESETS.get(reply['reset_reason'], f'reset reason {reply["reset_reason"]}')
+    return why + (': the supply sagged, charge the battery' if reply['reset_reason'] == BROWNOUT else '')
 
 
 class ImuWalk:
@@ -56,6 +67,7 @@ class ImuWalk:
         self._sent = -math.inf
         self._asked = None           # when walking was asked for, until the robot answers
         self._check = False          # an IMU check is waiting for its reply
+        self._uptime = None          # the robot's uptime in its last reply (s), to notice a restart
 
     @property
     def engaged(self):
@@ -84,8 +96,9 @@ class ImuWalk:
             return
         if self.wanted and self._asked is not None and now - self._asked > ANSWER_S:
             self.wanted, self._asked = False, None
-            self.messages.append(('error', f'{self._title}: the robot did not answer. Flash firmware/ratbot_robot '
-                                           '(this needs the 3D control firmware, with body tilt for the right stick).'))
+            self.messages.append(('error', f'{self._title}: the robot did not answer. It may have restarted or '
+                                           'lost power (check the battery); a robot without the 3D control firmware, '
+                                           'with body tilt for the right stick, needs firmware/ratbot_robot flashed.'))
             self._send(0)
             return
         self._send((3 if self.tilting else 1) if self.wanted else 0)
@@ -99,6 +112,11 @@ class ImuWalk:
         self.status = reply
         self.state = STATES[reply['state']] if reply['state'] < len(STATES) else 'off'
         self.reason = REASONS.get(reply['reason'], f'reason {reply["reason"]}')
+        uptime = reply.get('uptime_s', 0)
+        if uptime:   # firmware before the robot's diagnostics sends 0
+            if self._uptime is not None and uptime < self._uptime:
+                self.messages.append(('warning', f'The robot restarted {uptime} s ago ({restart(reply)}).'))
+            self._uptime = uptime
         if self._check and not self.engaged:
             self._check = False
             g, w = reply['gravity'], reply['gyro']
@@ -106,6 +124,12 @@ class ImuWalk:
             self.messages.append(('info', f'IMU ({where}): gravity {g[0]:+.2f} {g[1]:+.2f} {g[2]:+.2f}, '
                                           f'gyro {w[0]:+.2f} {w[1]:+.2f} {w[2]:+.2f} rad/s'
                                           + ('' if reply['imu_fresh'] else ', not reporting')))
+            if uptime:
+                self.messages.append(('info', f'Robot up {uptime} s, last start: {restart(reply)}. IMU since then: '
+                                              f'{reply["imu_dropouts"]} dropouts (longest '
+                                              f'{reply["imu_longest_gap_ms"]} ms), reports enabled again '
+                                              f'{reply["imu_reenables"]}x, BNO085 reset {reply["imu_resets_asked"]}x '
+                                              f'by the robot, {reply["imu_resets"]} BNO085 resets in all.'))
         if self.state != 'off':
             self._asked = None
             if before == 'off' and not self.tilting:
@@ -122,7 +146,10 @@ class ImuWalk:
         if reply['reason'] == FELL:
             self.messages.append(('error', f'{self._title} stopped: the robot tipped over. F gets it up.'))
             return 'fell'
-        if reply['reason'] not in (0, 1):
+        if reply['reason'] == IMU_STALE:
+            self.messages.append(('warning', f'{self._title} stopped: {self.reason} (none for '
+                                             f'{reply["imu_age_ms"]} ms). I while lying down checks the IMU.'))
+        elif reply['reason'] not in (0, 1):
             self.messages.append(('warning', f'{self._title} stopped: {self.reason}.'))
         elif not self.tilting:
             self.messages.append(('info', '3D control stopped.'))

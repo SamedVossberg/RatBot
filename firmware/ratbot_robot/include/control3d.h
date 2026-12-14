@@ -14,7 +14,8 @@
 // 3: state TILTING, until the body is level again and the legs are back in that pose) and in 3D control while the gait
 // is parked. The left stick levels it first, then walks.
 // Replies (TAG_JOY): state, reason, IMU readings, filtered command and timing, every 200 ms while it runs, on every
-// change, and on mode 2.
+// change, and on mode 2. They also carry why the robot last started and how long ago, and the IMU's dropouts since: the
+// IMU task enables the reports again after 200 ms without one, and resets the BNO085 if that does not help.
 #pragma once
 #include <Arduino.h>
 

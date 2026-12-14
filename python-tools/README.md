@@ -492,6 +492,16 @@ log then says to flash it. The BNO085 stretches the I2C clock, which ESP32
 chips are known to handle badly; if the IMU check fails or the robot reports
 the IMU silent, the BNO085's UART-SHTP or SPI mode is the fallback.
 
+When the BNO085 goes quiet, the robot enables its reports again after 200 ms,
+and resets it if they are still missing 300 ms later (then once a second).
+The status replies carry why the robot last started (field 26,
+`esp_reset_reason_t`: 9 is a brownout) and how long ago (27, s), and the IMU's
+record since: gaps past 50 ms and the longest gap in ms (28, 29), the
+watchdog's kicks (30 reports enabled again, 31 resets) and every BNO085 reset
+(32). The IMU check (I while lying down) prints them, and the log warns when
+the robot has restarted since its last reply. This works with the battery on,
+when the robot's USB port does not.
+
 The network and its tables live in `firmware/ratbot_robot/include/joystickPolicy.h`,
 generated from the exported policy:
 

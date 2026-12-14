@@ -25,8 +25,8 @@ def link():
     return robot
 
 
-def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0)):
-    """A TAG_JOY reply line as the controller dongle prints it."""
+def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=0, reset=1, imu=(0, 0, 0, 0, 0)):
+    """A TAG_JOY reply line as the controller dongle prints it. uptime 0: firmware before the robot's diagnostics."""
     d = [0] * 100
     d[0], d[1], d[2], d[3] = espnow.TAG_JOY, state, reason, 3
     d[4:7] = [32768 + 10, 32768 - 20, 32768]
@@ -34,6 +34,8 @@ def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0)):
     d[10:12] = [32768 + 300, 32768 - 500]
     d[12:19] = [420, 1800, 2, 17, 4, 1, 0x4A]
     d[20:26] = [32768 + round(v * 100) for v in (*tilt, -0.5, 1.25, 0.75, -0.25)]
+    if uptime:
+        d[26:33] = [reset, uptime, *imu]
     return espnow.decode_reply(espnow.parse_values(' '.join(map(str, d))))
 
 
@@ -58,6 +60,9 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(r['imu_address'], 0x4A)
         r = status(4, tilt=(12.34, -5.0))
         self.assertEqual((r['tilt'], r['tilt_measured'], r['tilt_trim']), ((12.34, -5.0), (-0.5, 1.25), (0.75, -0.25)))
+        r = status(0, uptime=532, reset=9, imu=(3, 420, 2, 1, 4))
+        self.assertEqual((r['reset_reason'], r['uptime_s'], r['imu_dropouts'], r['imu_longest_gap_ms'],
+                          r['imu_reenables'], r['imu_resets_asked'], r['imu_resets']), (9, 532, 3, 420, 2, 1, 4))
 
 
 class SessionTests(unittest.TestCase):
@@ -121,6 +126,38 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(self.walk.engaged)
         self.assertEqual(self.modes()[-1], 0)
         self.assertIn('did not answer', self.walk.messages[-1][1])
+
+    def test_a_robot_restart_is_reported(self):
+        self.walk.feed(status(0, uptime=600))
+        self.walk.feed(status(0, uptime=601))
+        self.assertEqual(self.walk.messages, [])
+        self.walk.feed(status(0, uptime=12, reset=iw.BROWNOUT))
+        self.assertEqual(self.walk.messages[-1],
+                         ('warning', 'The robot restarted 12 s ago (brownout: the supply sagged, charge the battery).'))
+
+    def test_old_firmware_reports_no_restart(self):
+        self.walk.feed(status(0, uptime=600))
+        self.walk.feed(status(0))
+        self.walk.feed(status(0, uptime=601))
+        self.assertEqual(self.walk.messages, [])
+
+    def test_the_imu_check_reports_the_robot_and_imu_history(self):
+        self.walk.check_imu()
+        self.walk.feed(status(0, uptime=532, reset=1, imu=(3, 420, 2, 1, 1)))
+        self.assertIn('gravity', self.walk.messages[0][1])
+        self.assertEqual(self.walk.messages[1][1], 'Robot up 532 s, last start: power-on. IMU since then: 3 dropouts '
+                                                   '(longest 420 ms), reports enabled again 2x, BNO085 reset 1x by the '
+                                                   'robot, 1 BNO085 resets in all.')
+        self.walk.check_imu()
+        self.walk.feed(status(0))                                   # firmware before the diagnostics
+        self.assertEqual(len(self.walk.messages), 3)
+
+    def test_a_quiet_imu_stop_says_for_how_long(self):
+        self.walk.start(tilt=True)
+        self.walk.feed(status(4))
+        self.walk.feed(status(0, reason=iw.IMU_STALE))
+        self.assertEqual(self.walk.messages[-1], ('warning', 'Tilting stopped: the IMU stopped reporting (none for 4 ms). '
+                                                             'I while lying down checks the IMU.'))
 
     def test_walking_sends_the_right_stick_too(self):
         self.walk.start()

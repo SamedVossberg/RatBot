@@ -99,7 +99,13 @@ def decode_reply(values):
                 # the IMU measures since the tilt stance; the IMU trim.
                 'tilt': tuple((v - 32768) / 100.0 for v in values[20:22]),
                 'tilt_measured': tuple((v - 32768) / 100.0 for v in values[22:24]),
-                'tilt_trim': tuple((v - 32768) / 100.0 for v in values[24:26])}
+                'tilt_trim': tuple((v - 32768) / 100.0 for v in values[24:26]),
+                # Why the robot last started (esp_reset_reason_t) and how long ago (s; 0 from firmware before it), and
+                # the IMU since: report gaps past 50 ms and the longest (ms), the watchdog's kicks (reports enabled
+                # again, BNO085 resets asked), the resets the BNO085 reported.
+                'reset_reason': values[26], 'uptime_s': values[27], 'imu_dropouts': values[28],
+                'imu_longest_gap_ms': values[29], 'imu_reenables': values[30], 'imu_resets_asked': values[31],
+                'imu_resets': values[32]}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:
