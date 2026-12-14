@@ -36,7 +36,8 @@ from squro_gait import (CHANGE_POINT_MARGIN, GAIT_DIR, LEGS, MIN_FOLD, MIN_LEG_G
 RECOVERY_FILE = 'ratbot_recovery.json'
 # Rearing (U): from standing up on the hind feet and the tail and held at frame
 # 'hold'; U again plays the rest, back to standing (StandUp.rear). Same format and
-# limits; made on the full MuJoCo model (robot/rl, Rat-Rear-Flat, tools/rear_table.py).
+# limits; trained on the full MuJoCo model with a flexible tail (robot/rl, Rat-Rear-Flex,
+# tools/rear_table.py).
 REAR_FILE = 'ratbot_rear.json'
 # Jumps (J, K): from standing, played once, then up to the standing pose again
 # (StandUp.jump). A level jump: the score paid the body's and the feet's rise and
