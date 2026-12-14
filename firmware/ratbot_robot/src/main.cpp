@@ -315,8 +315,9 @@ void espnowRxTask(void* parameter) {
             }
 
             case 10: {
-              // Head yaw; sent often while a key is held, so no reply.
-              prober.moveHead(q8.headDeg(), q8.headMs());
+              // Head yaw; sent often while a key is held, so no reply. In 3D control only the goal goes out,
+              // so the 5 ms leg frames keep their time.
+              prober.moveHead(q8.headDeg(), q8.headMs(), q8.joystick());
               break;
             }
 

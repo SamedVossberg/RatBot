@@ -216,6 +216,127 @@ class SessionTests(unittest.TestCase):
 STAND = (51.919, 106.98, 51.919, 106.98, -42.63, 76.426, -42.63, 76.426)
 
 
+class SwitchedOnTests(unittest.TestCase):
+    """I switches 3D control on, and it stays on whatever stops the robot: resume() says what the GUI does next."""
+    def setUp(self):
+        self.clock = [0.0]
+        self.robot = link()
+        self.walk = iw.ImuWalk(self.robot, clock=lambda: self.clock[0])
+
+    def later(self, seconds):
+        self.clock[0] += seconds
+
+    def notes(self):
+        return [text for level, text in self.walk.messages if text.startswith('3D control stays on')]
+
+    def test_a_missing_imu_is_tried_again_every_second(self):
+        self.walk.switch_on()
+        for _ in range(3):                                   # the robot looks for its BNO085 meanwhile
+            self.assertIsNone(self.walk.feed(status(0, reason=6)))
+            self.assertTrue(self.walk.on)
+            self.assertFalse(self.walk.engaged)
+            self.assertIsNone(self.walk.resume(standing=True, busy=False))      # not yet
+            self.later(iw.RETRY_S)
+            self.assertIsNone(self.walk.resume(standing=False, busy=False))     # not while it does not stand
+            self.assertIsNone(self.walk.resume(standing=True, busy=True))       # nor during a motion
+            self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
+            self.assertTrue(self.walk.wanted)
+        self.assertEqual(self.notes(), ['3D control stays on: no BNO085 IMU answers on the robot, trying again '
+                                        'every 1 s while it stands.'])                  # said once
+        self.walk.feed(status(1))
+        self.assertEqual(self.walk.state, 'easing')
+
+    def test_a_stall_or_lost_stick_hands_back_and_walks_on(self):
+        self.walk.switch_on()
+        self.walk.feed(status(2))
+        self.assertEqual(self.walk.feed(status(0, reason=iw.IMU_STALE)), 'stopped')      # the GUI eases to standing
+        self.assertTrue(self.walk.on)
+        self.later(iw.RETRY_S)
+        self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
+
+    def test_a_fall_gets_up_after_a_pause_twice_in_a_row_then_waits(self):
+        self.walk.switch_on()
+        self.walk.feed(status(2))
+        for fall in range(iw.AUTO_GET_UPS):                 # it falls again before it walks
+            self.assertEqual(self.walk.feed(status(0, reason=iw.FELL)), 'fell')
+            self.assertEqual(self.walk.need, 'get_up')
+            self.assertIsNone(self.walk.resume(standing=True, busy=False))
+            self.later(iw.GET_UP_PAUSE_S)
+            self.assertEqual(self.walk.resume(standing=True, busy=False), 'get_up')
+            self.assertIsNone(self.walk.resume(standing=False, busy=True))      # getting up
+            self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
+            self.walk.feed(status(1))                                           # easing: not walking yet
+        self.assertEqual(self.walk.feed(status(0, reason=iw.FELL)), 'fell')
+        self.assertIsNone(self.walk.need)                                       # no third get-up...
+        self.assertIn('set it on its feet', self.notes()[-1])
+        self.later(iw.RETRY_S)
+        self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')  # ...it tries once set upright
+        self.walk.feed(status(0, reason=8))                                     # not upright yet
+        self.assertIsNone(self.walk.need)
+        self.later(iw.RETRY_S)
+        self.walk.resume(standing=True, busy=False)
+        self.walk.feed(status(2))                                               # walking again: the count restarts
+        self.assertEqual(self.walk.get_ups, 0)
+        self.walk.feed(status(0, reason=iw.FELL))
+        self.assertEqual(self.walk.need, 'get_up')
+
+    def test_torque_off_or_a_restart_stands_it_up_again(self):
+        self.walk.switch_on()
+        self.walk.feed(status(2, uptime=300))
+        self.assertIsNone(self.walk.feed(status(0, reason=10, uptime=3)))       # restarted, torque off: no ease
+        self.assertEqual(self.walk.resume(standing=True, busy=False), 'stand')
+        self.assertIsNone(self.walk.resume(standing=False, busy=True))
+        self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
+        self.walk.feed(status(0, reason=7, uptime=4))                           # no pose: stand up again
+        self.assertEqual(self.walk.need, 'stand')
+
+    def test_no_answer_keeps_it_on(self):
+        self.walk.switch_on()
+        for _ in range(round((iw.ANSWER_S + 0.1) / 0.005)):
+            self.walk.tick()
+            self.later(0.005)
+        self.assertTrue(self.walk.on)
+        self.assertFalse(self.walk.engaged)
+        self.assertIn('does not answer', self.notes()[-1])
+
+    def test_switching_off_stops_it_and_ends_the_waiting(self):
+        self.walk.switch_on()
+        self.walk.feed(status(2))
+        self.walk.switch_off()
+        self.assertFalse(self.walk.wanted)
+        self.assertEqual(self.walk.feed(status(0, reason=1)), 'stopped')
+        self.assertEqual(self.walk.messages[-1], ('info', '3D control stopped.'))
+        self.later(10.0)
+        self.assertIsNone(self.walk.resume(standing=True, busy=False))
+        self.walk.switch_on()
+        self.walk.feed(status(0, reason=6))
+        self.walk.switch_off()
+        self.later(10.0)
+        self.assertIsNone(self.walk.resume(standing=True, busy=False))
+
+    def test_a_tilt_session_is_not_switched_on(self):
+        self.walk.start(tilt=True)
+        self.walk.feed(status(4))
+        self.assertEqual(self.walk.feed(status(0, reason=iw.FELL)), 'fell')
+        self.assertFalse(self.walk.on)
+
+    def test_firmware_without_the_legs_is_named_once(self):
+        self.walk.switch_on()
+        self.walk.feed(status(1))
+        self.walk.feed(status(2))
+        warnings = [text for level, text in self.walk.messages if 'does not report its legs' in text]
+        self.assertEqual(len(warnings), 1)
+        self.walk.feed(status(0, reason=3))
+        self.later(iw.RETRY_S)
+        self.walk.resume(standing=True, busy=False)
+        self.walk.feed(status(1))
+        self.assertEqual(len([t for _, t in self.walk.messages if 'does not report its legs' in t]), 1)
+        walk = iw.ImuWalk(link())
+        walk.switch_on()
+        walk.feed(status(1, legs=STAND))
+        self.assertFalse(any('does not report' in t for _, t in walk.messages))
+
+
 class ViewTests(unittest.TestCase):
     """What 3D control gives the GUI's 3D view: the legs the robot drives, its lean, and where it walked (Track)."""
     def setUp(self):

@@ -97,6 +97,8 @@ JOYSTICK_CONFIG = {
                 "vertical": "lefty",
                 "tilt_horizontal": "rightx",    # the right stick tilts the body
                 "tilt_vertical": "righty",
+                "head_left": "lefttrigger",     # the triggers turn the head
+                "head_right": "righttrigger",
                 "deadzone": 0.1
             },
             "buttons": {
@@ -118,6 +120,8 @@ JOYSTICK_CONFIG = {
                 "vertical": "lefty",
                 "tilt_horizontal": "rightx",    # the right stick tilts the body
                 "tilt_vertical": "righty",
+                "head_left": "lefttrigger",     # the triggers turn the head
+                "head_right": "righttrigger",
                 "deadzone": 0.1
             },
             "buttons": {
@@ -178,7 +182,11 @@ JOYSTICK_CONFIG = {
 PAD_LABELS = {'a': 'A', 'b': 'B', 'x': 'X', 'y': 'Y', 'leftshoulder': 'LB', 'rightshoulder': 'RB',
               'back': 'VIEW', 'start': 'MENU'}
 XINPUT_NUMBERS = {'a': 'b0', 'b': 'b1', 'x': 'b2', 'y': 'b3', 'leftshoulder': 'b4', 'rightshoulder': 'b5',
-                  'back': 'b6', 'start': 'b7', 'leftx': 'a0', 'lefty': 'a1', 'rightx': 'a2', 'righty': 'a3'}
+                  'back': 'b6', 'start': 'b7', 'leftx': 'a0', 'lefty': 'a1', 'rightx': 'a2', 'righty': 'a3',
+                  'lefttrigger': 'a4', 'righttrigger': 'a5'}
+# A trigger counts as pulled past this axis value. Released, SDL reports -1 on some drivers and 0 on others (or 0
+# until the trigger first moves), fully pulled 1; 0.3 is well past both rests.
+TRIGGER_PULLED = 0.3
 
 # Movement control settings (universal for all joysticks)
 JOYSTICK_MOVEMENT = {
@@ -293,7 +301,8 @@ def get_joystick_mapping(joystick):
         if axes[axis] is None:
             Q8Logger.warning(f"Joystick '{joystick_name}': no {axis} axis for the left stick")
             return None
-    for axis in ('tilt_horizontal', 'tilt_vertical'):     # the right stick: optional, tilting is off without it
+    # The right stick and the triggers: optional, tilting and turning the head on the pad are off without them.
+    for axis in ('tilt_horizontal', 'tilt_vertical', 'head_left', 'head_right'):
         if axis in axes:
             axes[axis] = number(axes[axis], 'a')
 

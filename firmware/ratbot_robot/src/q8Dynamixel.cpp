@@ -326,9 +326,9 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
       memcpy(_stickFields, fields, sizeof(_stickFields));
       return 13;
     }
-    if (_joystick && _specialCmd != 1){
-      // 3D control owns the legs. Only switching torque off gets through (the
-      // GUI's exit): the 11th value, after the profile.
+    if (_joystick && _specialCmd != 1 && _specialCmd != 10){
+      // 3D control owns the legs. Only the head and switching torque off get
+      // through (the GUI's exit): the 11th value, after the profile.
       if (token != nullptr) token = strtok(nullptr, ",");
       if (token == nullptr || std::atoi(token) != 0) return 0;
       _torqueFlag = false;

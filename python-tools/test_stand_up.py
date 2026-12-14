@@ -156,6 +156,27 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(robot.caps, [su.FULL_PWM, su.FULL_PWM])     # never below full
         self.assertEqual(len(robot.moves), su.STEPS)
 
+    def test_after_a_restart_t_stands_up_again_from_where_the_legs_lie(self):
+        """The robot restarted while standing (3D control, imu_walk.py): release() and T read the legs again, set
+        the turns afresh, and stand up as from lying."""
+        clock = [0.0]
+        robot = FakeRobot(list(RESTING))
+        sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
+        sequence.toggle()
+        self.drive(sequence, robot, clock)
+        self.assertEqual(sequence.stage, 'standing')
+        robot.angles = list(RESTING)                     # it sank onto its belly when torque went off
+        robot.angles[3] += 360.0                         # and a servo came back a turn away
+        robot.armed = robot.offsets_from = None
+        sequence.release()
+        self.assertEqual((sequence.stage, sequence.active), ('released', False))
+        self.assertTrue(sequence.toggle())               # T from released: stand up, not lie down
+        self.drive(sequence, robot, clock)
+        self.assertEqual(sequence.stage, 'standing', sequence.error)
+        self.assertEqual(robot.offsets_from[0][3], RESTING[3] + 360.0)
+        for got, want in zip(robot.armed, RESTING):
+            self.assertAlmostEqual(got, want, delta=1e-6)
+
     def test_unconfirmed_cap_stops_before_torque(self):
         clock = [0.0]
         robot = FakeRobot(list(RESTING), confirm=0x7F)

@@ -16,8 +16,10 @@
 // Replies (TAG_JOY): state, reason, IMU readings, filtered command and timing, every 20 ms while it runs, on every
 // change, and on mode 2. They carry the leg goals last written and the IMU's heading too, so the GUI's 3D view shows
 // the legs, the lean and the path while the robot drives them itself. They also carry why the robot last started and
-// how long ago, and the IMU's dropouts since: the IMU task enables the reports again after 200 ms without one, and
-// resets the BNO085 if that does not help.
+// how long ago, and the IMU's dropouts since: the IMU task enables the reports again after 200 ms without one, resets
+// the BNO085 if that does not help, and after 4 s closes it and looks for it again. It also looks for a BNO085 it did
+// not find, every second, freeing the I2C bus first if a device holds SDA low (a BNO085 that kept running through a
+// brownout of the robot can); 3D control refuses to start (NO_IMU) until it has one.
 #pragma once
 #include <Arduino.h>
 
@@ -33,8 +35,8 @@ enum Reason : uint8_t {
 
 using Sender = void (*)(const uint16_t data[100]);
 
-// Starts the BNO085 (Wire must be up) and the IMU and control tasks. busMutex guards the servo bus: the control task
-// takes it for each goal write, the ESP-NOW task for each packet it handles.
+// Starts the IMU task, which finds the BNO085 (Wire must be up), and the control task. busMutex guards the servo bus:
+// the control task takes it for each goal write, the ESP-NOW task for each packet it handles.
 void begin(q8Dynamixel& q8, SemaphoreHandle_t busMutex, Sender send);
 // A command 13 packet (q8Dynamixel::stickFields).
 void packet(const float fields[6]);

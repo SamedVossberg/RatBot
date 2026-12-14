@@ -24,12 +24,16 @@ STAGE_TITLES = {'released': 'Legs released', 'measuring': 'Reading the joints',
                 'capping': 'Setting servo output', 'rising': 'Standing up', 'standing': 'Standing',
                 'lowering': 'Lying down', 'crouched': 'Crouched', 'checking': 'Checking the joints'}
 DOUBLE_CLICK_S = 0.4
+# Stand-up stages whose own title shows while switched-on 3D control waits for them.
+MOVING = ('measuring', 'capping', 'gaining', 'rising', 'recovering', 'lowering', 'checking')
 # The left stick in the controls' controller column: where it is pushed (x right, y up).
 STICK_FORWARD, STICK_BACKWARD = ((0, 1),), ((0, -1),)
 STICK_TURN, STICK_CURVE = ((-1, 0), (1, 0)), ((-0.7, 0.7), (0.7, 0.7))
 STICK_ANY = ((0, 1), (0, -1), (-1, 0), (1, 0))
 # Centre of the controller column in the controls panel.
 PAD_X = 352
+# Under the knob while 3D control is switched on but waits to walk again (ImuWalk.need).
+WAITING = {'stand': 'Standing up again', 'get_up': 'Getting up'}
 
 
 class ControlPanel:
@@ -170,7 +174,9 @@ class ControlPanel:
         self._pad = action_labels(mapping, per_leg=not walks) if joystick else {}
         move = KEYBOARD_MAPPING['movement']
         keys = lambda names: '/'.join(pygame.key.name(move[n]).upper() for n in names)
-        head_row = ('LEFT/RIGHT', 'Turn head', None)
+        axes = (mapping or {}).get('axes', {}) if joystick else {}
+        triggers = axes.get('head_left') is not None and axes.get('head_right') is not None
+        head_row = ('LEFT/RIGHT', 'Turn head', 'LT/RT' if triggers else None)
         if not walks:
             # Gaits and the sit/greet poses were built for a single leg model;
             # legs whose hind pair differs get the per-leg stand-up, rearing (U)
@@ -342,7 +348,10 @@ class ControlPanel:
                     f'the left stick levels and walks.')
         elif walk is not None and walk.engaged:
             note = (f'3D control: drag the steering knob (or push the stick) to walk and steer; '
-                    f'{self._control("imu_walk")} stops.')
+                    f'{self._control("imu_walk")} switches it off.')
+        elif walk is not None and walk.on:
+            note = (f'3D control is on: it walks again once the robot stands and its IMU answers; '
+                    f'{self._control("imu_walk")} switches it off.')
         elif trot is None:
             note = 'Front and hind legs follow their own models. No trot for these legs.'
         else:
@@ -380,6 +389,8 @@ class ControlPanel:
 
     def _knob_status(self, walk, pose):
         start = self._control('imu_walk')
+        if walk is not None and walk.on and not walk.engaged:
+            return WAITING.get(walk.need, 'Waiting to walk again')
         if walk is None or not walk.engaged:
             if getattr(pose, 'stage', None) == 'standing':
                 return f'{start}: start 3D control'
@@ -403,6 +414,8 @@ class ControlPanel:
         stage = getattr(pose, 'stage', None)
         if self._imu_walk is not None and self._imu_walk.engaged:
             title = 'Tilting' if self._imu_walk.tilting else '3D control'
+        elif self._imu_walk is not None and self._imu_walk.on and stage not in MOVING:
+            title = '3D control, waiting'
         elif stage == 'standing' and trot is not None and trot.walking:
             title = WALKING_TITLES.get(trot.direction, f'{trot.profile.title.capitalize()}, forward')
         else:

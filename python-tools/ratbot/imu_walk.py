@@ -14,6 +14,11 @@ is level again and the legs are back in the standing pose.
 While a session runs the robot, not the GUI, commands the legs, so the GUI's 3D view (robot_view.py) takes them from the
 replies, which come every 20 ms: the leg goals the robot last wrote, its lean from the IMU's gravity, and where it has
 walked to (Track).
+
+I (RB) switches 3D control on (switch_on) and it stays on until I again, whatever stops the robot: resume() tells the
+GUI what to do to walk again. After a restart (a brownout, say) or with torque off it stands the robot up again (T);
+after a fall it gets it up (F), AUTO_GET_UPS times in a row and then waits to be set on its feet; anything else (the
+IMU silent or not found yet, the stick gone, no answer) it tries again every second while the robot stands.
 """
 
 import math
@@ -21,6 +26,9 @@ import time
 
 SEND_S = 0.02           # 50 Hz, the policy's step
 ANSWER_S = 1.0          # no reply this long after asking to walk: the robot's firmware predates 3D control
+RETRY_S = 1.0           # switched on but stopped: how soon it tries to start again
+GET_UP_PAUSE_S = 1.0    # switched on, after a fall: the pause before it gets up
+AUTO_GET_UPS = 2        # switched on: falls in a row it gets up from by itself, before it waits to be set upright
 STOP_WAIT_S = 3.0       # longest wait for the robot to stop when the GUI quits
 
 STATES = ('off', 'easing', 'walking', 'stopping', 'tilting')
@@ -41,6 +49,9 @@ REASONS = {
 }
 FELL = 4
 IMU_STALE = 3
+# Switched on, what the robot needs before it can walk again after stopping, or refusing to start, for these reasons:
+# standing up again (torque is off, or the pose lost, as after a restart) or getting up. Any other: trying again.
+NEEDS = {4: 'get_up', 8: 'get_up', 5: 'stand', 7: 'stand', 10: 'stand'}
 # esp_reset_reason_t (ESP-IDF 4.4): why the robot last started.
 RESETS = {0: 'unknown', 1: 'power-on', 2: 'reset pin', 3: 'software restart', 4: 'crash', 5: 'interrupt watchdog',
           6: 'task watchdog', 7: 'watchdog', 8: 'deep sleep', 9: 'brownout', 10: 'SDIO'}
@@ -129,6 +140,9 @@ class ImuWalk:
         self.stick = (0.0, 0.0)      # x right, y forward, -1..1; set by the GUI loop
         self.tilt = (0.0, 0.0)       # the right stick, the same way round
         self.tilting = False         # this session tilts the standing robot instead of walking
+        self.on = False              # 3D control switched on (I): it stays on until switch_off, whatever stops it
+        self.need = None             # switched on and stopped: 'stand' or 'get_up' first, else start once standing
+        self.get_ups = 0             # switched on: get-ups since it last walked
         self.status = None           # the last TAG_JOY reply
         self.legs = None             # the leg goals the robot last reported writing, in model terms (3D view)
         self.legs_id = 0             # counts the replies that set legs
@@ -139,6 +153,9 @@ class ImuWalk:
         self._asked = None           # when walking was asked for, until the robot answers
         self._check = False          # an IMU check is waiting for its reply
         self._uptime = None          # the robot's uptime in its last reply (s), to notice a restart
+        self._retry_at = 0.0         # switched on: not before this does resume() act
+        self._note = None            # switched on: what the log last said about why it does not walk
+        self.legless = False         # a session's replies carry no legs (robot firmware before them): said once
 
     @property
     def engaged(self):
@@ -150,6 +167,33 @@ class ImuWalk:
         """Gravity in body axes (x forward, y left, z up) while the robot drives the legs, for the 3D view's lean;
         None otherwise."""
         return self.status['gravity'] if self.state != 'off' and self.status else None
+
+    def switch_on(self):
+        """I (RB) while standing: 3D control on, starting now, until switch_off."""
+        self.on, self.need, self.get_ups, self._note = True, None, 0, None
+        self.start()
+
+    def switch_off(self):
+        """I (RB) again: 3D control off, slowing to a stop if it walks."""
+        self.on, self.need = False, None
+        self.stop()
+
+    def resume(self, standing, busy):
+        """Switched on and stopped: what the GUI does now towards walking again. 'stand' (stand the robot up: torque is
+        off on it), 'get_up' (it lies after a fall), 'start' (start() has been called) or None (not yet: a motion is
+        busy, the robot does not stand, or it is not time to try again)."""
+        if not self.on or self.engaged or busy or self.clock() < self._retry_at:
+            return None
+        need, self.need = self.need, None
+        if need == 'stand':
+            return 'stand'
+        if need == 'get_up':
+            self.get_ups += 1
+            return 'get_up'
+        if standing:
+            self.start()
+            return 'start'
+        return None
 
     def start(self, tilt=False):
         """Ask to walk, or with tilt to tilt the standing body. A stop packet goes first: the robot starts only after
@@ -173,16 +217,21 @@ class ImuWalk:
             return
         if self.wanted and self._asked is not None and now - self._asked > ANSWER_S:
             self.wanted, self._asked = False, None
-            self.messages.append(('error', f'{self._title}: the robot did not answer. It may have restarted or '
-                                           'lost power (check the battery); a robot without the 3D control firmware, '
-                                           'with body tilt for the right stick, needs firmware/ratbot_robot flashed.'))
+            if self.on and not self.tilting:
+                self._carry_on(None, 'the robot does not answer (restarting, or out of power?)')
+            else:
+                self.messages.append(('error', f'{self._title}: the robot did not answer. It may have restarted or '
+                                               'lost power (check the battery); a robot without the 3D control '
+                                               'firmware, with body tilt for the right stick, needs '
+                                               'firmware/ratbot_robot flashed.'))
             self._send(0)
             return
         self._send((3 if self.tilting else 1) if self.wanted else 0)
 
     def feed(self, reply):
         """A TAG_JOY reply. Returns 'stopped' when the robot has just handed the legs back after walking (the GUI
-        then eases them to its standing pose), 'fell' when it stopped because it tipped over, else None."""
+        then eases them to its standing pose), 'fell' when it stopped because it tipped over, else None (also when
+        it stopped with torque off, or restarted: switched on, resume() then stands it up again)."""
         if reply.get('kind') != 'imu_walk':
             return None
         before = self.state
@@ -191,10 +240,11 @@ class ImuWalk:
         self.reason = REASONS.get(reply['reason'], f'reason {reply["reason"]}')
         if self.state != 'off' or before != 'off':
             self._follow(reply, starting=before == 'off')
-        uptime = reply.get('uptime_s', 0)
+        uptime, restarted = reply.get('uptime_s', 0), False
         if uptime:   # firmware before the robot's diagnostics sends 0
             if self._uptime is not None and uptime < self._uptime:
                 self.messages.append(('warning', f'The robot restarted {uptime} s ago ({restart(reply)}).'))
+                restarted = True
             self._uptime = uptime
         if self._check and not self.engaged:
             self._check = False
@@ -208,20 +258,36 @@ class ImuWalk:
                                               f'{reply["imu_dropouts"]} dropouts (longest '
                                               f'{reply["imu_longest_gap_ms"]} ms), reports enabled again '
                                               f'{reply["imu_reenables"]}x, BNO085 reset {reply["imu_resets_asked"]}x '
-                                              f'by the robot, {reply["imu_resets"]} BNO085 resets in all.'))
+                                              f'by the robot, {reply["imu_resets"]} BNO085 resets in all'
+                                              + (f'; searched {reply["imu_searches"]}x without finding it, closed '
+                                                 f'and looked for again {reply["imu_reopens"]}x'
+                                                 if reply.get('imu_searches') is not None else '') + '.'))
         if self.state != 'off':
             self._asked = None
             if before == 'off' and not self.tilting:
+                self._note = None
                 self.messages.append(('info', '3D control: easing into the gait. Centre the stick once, then '
-                                              'walk and steer with it; I stops.'))
+                                              'walk and steer with it; I switches it off.'))
+                if reply.get('legs') is None and not self.legless:
+                    self.legless = True
+                    self.messages.append(('warning', 'The robot does not report its legs, so the 3D view cannot '
+                                                     'show them walking: flash firmware/ratbot_robot.'))
+            if self.state == 'walking':
+                self.get_ups = 0
             return None
         if before == 'off':
-            if self.wanted and reply['reason']:
+            if self.wanted and (reply['reason'] or restarted):
                 # Refused to start.
                 self.wanted, self._asked = False, None
-                self.messages.append(('error', f'{self._title} did not start: {self.reason}.'))
+                if self.on and not self.tilting:
+                    self._carry_on(reply['reason'], self.reason, restarted)
+                else:
+                    self.messages.append(('error', f'{self._title} did not start: {self.reason}.'))
             return None
         self.wanted = False
+        if self.on and not self.tilting:
+            need = self._carry_on(reply['reason'], self.reason, restarted)
+            return 'fell' if reply['reason'] == FELL else ('stopped' if need is None else None)
         if reply['reason'] == FELL:
             self.messages.append(('error', f'{self._title} stopped: the robot tipped over. F gets it up.'))
             return 'fell'
@@ -233,6 +299,26 @@ class ImuWalk:
         elif not self.tilting:
             self.messages.append(('info', '3D control stopped.'))
         return 'stopped'
+
+    def _carry_on(self, reason, why, restarted=False):
+        """Switched on, and the robot stopped or would not start (control3d::Reason ``reason``, None: no answer):
+        what it needs before walking again, for resume(), and a line in the log once per cause (it may try every
+        second). Returns the need."""
+        need = 'stand' if restarted else NEEDS.get(reason)
+        if need == 'stand':
+            note = 'standing the robot up again' + (', it restarted' if restarted else f' ({why})')
+        elif need == 'get_up' and self.get_ups < AUTO_GET_UPS:
+            note = f'{why}: it gets up in {GET_UP_PAUSE_S:g} s (I switches 3D control off)'
+        elif need == 'get_up':
+            need, note = None, f'{why} again: set it on its feet (by hand, or F) and it walks on'
+        else:
+            note = f'{why}, trying again every {RETRY_S:g} s while it stands'
+        self.need = need
+        self._retry_at = self.clock() + (GET_UP_PAUSE_S if need == 'get_up' else 0.0 if need else RETRY_S)
+        if note != self._note:
+            self._note = note
+            self.messages.append(('warning', f'3D control stays on: {note}.'))
+        return need
 
     def _follow(self, reply, starting):
         """A reply from a running session (or the one that ends it): the legs and the track for the 3D view."""

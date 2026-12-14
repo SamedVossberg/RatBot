@@ -300,9 +300,22 @@ int main() {
   prober.busy = false;
   dxl.servos[19].v[HARDWARE_ERROR_STATUS] = 4;
   assert(!prober.moveHead(0.0f, 80) && dxl.writes.size() == before);
+  // Quick head moves (3D control): after a move that passed the checks, for HEAD_RECHECK_MS only the goal goes out,
+  // with the move time when it changes; then the checks again.
+  dxl.servos[19].v[HARDWARE_ERROR_STATUS] = 0;
+  assert(prober.moveHead(10.0f, 80, true));             // nothing checked yet: the full move
+  dxl.writes.clear();
+  dxl.servos[19].v[HARDWARE_ERROR_STATUS] = 4;          // unseen until the next check
+  assert(prober.moveHead(12.0f, 80, true));
+  assert(dxl.writes.size() == 1 && dxl.writes[0].item == GOAL_POSITION);
+  assert(dxl.servos[19].v[GOAL_POSITION] == 4096 + static_cast<int32_t>(12 * DEG + 0.5f));
+  assert(prober.moveHead(14.0f, 120, true));
+  assert(dxl.writes.size() == 4 && dxl.writes[1].item == PROFILE_VELOCITY && dxl.writes[1].value == 120);
+  fakeClock += HEAD_RECHECK_MS;
+  assert(!prober.moveHead(16.0f, 120, true) && dxl.writes.size() == 4);
 
   std::puts("Leg probe checks passed: telemetry, contact, bound, sag, partner hold and deflection, "
             "abort, fault, read loss, refusals, release/restore, write scope, output cap, "
-            "head probe, head yaw.");
+            "head probe, head yaw, quick head yaw.");
   return 0;
 }

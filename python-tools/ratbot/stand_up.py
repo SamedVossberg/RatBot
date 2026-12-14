@@ -248,6 +248,17 @@ class StandUp:
             self.stage, self._until = 'rising', self.clock()
         return True
 
+    def release(self):
+        """Torque went off on the robot without the GUI (it restarted): the
+        legs are released, wherever they lie, and T stands them up afresh.
+        The firmware starts again at the default P gain."""
+        self.stage, self.active, self._armed = 'released', False, False
+        self._steps.clear()
+        self._table = self._then = None
+        self.error = self.diagnosis = None
+        self._diagnosing = False
+        self._gain = TABLE_P_GAIN
+
     def hold(self, positions):
         """Adopt a pose the robot is already holding under torque (after calibration).
 

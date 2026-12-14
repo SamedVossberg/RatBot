@@ -17,6 +17,8 @@ const uint32_t IMU_STALE_MS = 50;      // a report older than this stops the wal
 const uint32_t IMU_REENABLE_MS = 200;  // no report this long: enable the reports again
 const uint32_t IMU_RESET_MS = 500;     // still none: reset the BNO085, and again every IMU_RESET_EVERY_MS
 const uint32_t IMU_RESET_EVERY_MS = 1000;
+const uint32_t IMU_REOPEN_MS = 4000;   // none even so: close the driver and look for the BNO085 from scratch
+const uint32_t IMU_SEARCH_MS = 1000;   // not found: look again this often
 const uint32_t LINK_EXPIRY_MS = 150;   // a stick older than this counts as centred, and must be centred again
 const uint32_t LINK_STOP_MS = 1000;    // no stick for this long: slow to a stop and hand back
 const uint32_t STATUS_MS = 20;         // each policy step: the GUI's 3D view follows the legs and the body
@@ -52,10 +54,12 @@ q8Dynamixel* q8 = nullptr;
 SemaphoreHandle_t bus = nullptr;
 Sender send = nullptr;
 Adafruit_BNO08x bno(-1);
-uint8_t imuAddr = 0;
+volatile uint8_t imuAddr = 0;   // the BNO085's, once the IMU task has found and opened it; 0 while it looks
 // Written by the IMU task, sent in the status replies: report gaps past IMU_STALE_MS and the longest gap (ms), the
-// watchdog's kicks, and the resets the BNO085 reported (the watchdog's included).
+// watchdog's kicks, the resets the BNO085 reported (the watchdog's included), the searches that found no BNO085 and
+// the times it was closed and looked for again.
 volatile uint16_t imuDropouts = 0, imuLongestGap = 0, imuReenables = 0, imuResetsAsked = 0, imuResets = 0;
+volatile uint16_t imuSearches = 0, imuReopens = 0;
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;   // imu, stick and the requests below
 Imu imu;
@@ -82,11 +86,80 @@ void enableReports() {
 
 uint16_t sat(uint32_t v) { return static_cast<uint16_t>(v > 65535 ? 65535 : v); }
 
+// SDA held low for a millisecond: a device stopped mid-transfer, as the BNO085 can when the robot browns out and
+// restarts while it keeps running (no reset line reaches it).
+bool busStuck() {
+  for (int i = 0; i < 3; ++i) {
+    if (digitalRead(SDA) == HIGH) return false;
+    delayMicroseconds(500);
+  }
+  return true;
+}
+
+// Clock SCL until the device lets SDA go, then send a stop, the usual I2C bus recovery.
+void freeBus() {
+  Wire.end();
+  pinMode(SDA, INPUT_PULLUP);
+  pinMode(SCL, OUTPUT_OPEN_DRAIN);
+  for (int i = 0; i < 9 && digitalRead(SDA) == LOW; ++i) {
+    digitalWrite(SCL, LOW);
+    delayMicroseconds(5);
+    digitalWrite(SCL, HIGH);
+    delayMicroseconds(5);
+  }
+  pinMode(SDA, OUTPUT_OPEN_DRAIN);   // a stop: SDA rises while SCL is high
+  digitalWrite(SDA, LOW);
+  delayMicroseconds(5);
+  digitalWrite(SDA, HIGH);
+  delayMicroseconds(5);
+  Wire.begin();
+  Wire.setClock(400000);             // both 200 Hz reports; the fuel gauge shares the bus
+  Serial.println("[IMU] SDA was held low: freed the I2C bus");
+}
+
+bool answers(uint8_t addr) {
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+// Find the BNO085 and open it: true with imuAddr set. begin_I2C opens the driver's only session as soon as the address
+// answers, and keeps it if it then fails, so every later begin_I2C would fail too: a failure past the address check
+// closes it again. (Only an address that stops answering between this check and begin_I2C's own, microseconds later,
+// would fail before the session opens, and sh2_close would then crash.)
+bool search() {
+  if (busStuck()) freeBus();
+  for (uint8_t addr : {0x4A, 0x4B}) {
+    if (!answers(addr)) continue;
+    if (bno.begin_I2C(addr, &Wire)) {
+      bno.wasReset();      // the reset begin_I2C asked for; later ones count in imuResets
+      enableReports();
+      imuAddr = addr;
+      return true;
+    }
+    sh2_close();
+  }
+  return false;
+}
+
 void imuTask(void*) {
   sh2_SensorValue_t ev;
-  uint32_t last = millis();          // the last report
+  uint32_t last = 0;                 // the last report
   uint32_t due = IMU_REENABLE_MS;    // quiet this long after it: the watchdog's next kick
   for (;;) {
+    if (!imuAddr) {
+      // Not found yet, or closed: look for it every second, so a BNO085 that was not ready at boot (after a brownout,
+      // say) or went quiet for good comes back without a restart.
+      if (search()) {
+        Serial.printf("[IMU] BNO085 at 0x%02X\n", imuAddr);
+        last = millis();
+        due = IMU_REENABLE_MS;
+      } else {
+        if (imuSearches == 0) Serial.println("[IMU] BNO085 not found: looking again every second");
+        imuSearches = sat(imuSearches + 1u);
+        vTaskDelay(pdMS_TO_TICKS(IMU_SEARCH_MS));
+      }
+      continue;
+    }
     if (bno.wasReset()) {
       imuResets = imuResets + 1;
       enableReports();
@@ -126,8 +199,15 @@ void imuTask(void*) {
       }
     }
     // Watchdog: the BNO085 has gone quiet on the robot (2026-12-14). Enable the reports again; if that does not bring
-    // them back, reset it with the packet begin_I2C sends (the reset then shows in wasReset). Reopening the driver
-    // instead could leave it without a session, and the next read would crash.
+    // them back, reset it with the packet begin_I2C sends (the reset then shows in wasReset). Still nothing: close the
+    // driver and look for it from scratch, the bus freed first if it is stuck. 3D control refuses to start meanwhile.
+    if (millis() - last > IMU_REOPEN_MS) {
+      Serial.printf("[IMU] No report for %lu ms: closing the BNO085 and looking for it again\n", millis() - last);
+      imuReopens = sat(imuReopens + 1u);
+      imuAddr = 0;
+      sh2_close();
+      continue;
+    }
     if (millis() - last > due) {
       if (due == IMU_REENABLE_MS) {
         imuReenables = imuReenables + 1;
@@ -189,6 +269,8 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
   for (int i = 0; i < jp::JOINTS; ++i) d[34 + i] = enc(sentDeg[i], 20.0f);
   d[42] = enc(m.heading, 10000.0f);
   d[43] = static_cast<uint16_t>(now);
+  d[44] = imuSearches;                         // searches that found no BNO085
+  d[45] = imuReopens;                          // times it went quiet for good and was looked for again
   send(d);
   worstUs = 0;
 }
@@ -394,20 +476,8 @@ void begin(q8Dynamixel& robot, SemaphoreHandle_t busMutex, Sender sender) {
   send = sender;
   Wire.begin();            // a no-op if the fuel gauge started the bus; setClock needs it started
   Wire.setClock(400000);   // both 200 Hz reports; the fuel gauge shares the bus
-  for (uint8_t addr : {0x4A, 0x4B}) {
-    if (bno.begin_I2C(addr, &Wire)) {
-      imuAddr = addr;
-      break;
-    }
-  }
-  if (imuAddr) {
-    bno.wasReset();        // the reset begin_I2C asked for; later ones count in imuResets
-    enableReports();
-    Serial.printf("[IMU] BNO085 at 0x%02X\n", imuAddr);
-    xTaskCreate(imuTask, "IMU", 4096, nullptr, 2, nullptr);
-  } else {
-    Serial.println("[IMU] BNO085 not found: 3D control stays off");
-  }
+  // The IMU task finds the BNO085 (and keeps looking until it does); 3D control refuses to start until then.
+  xTaskCreate(imuTask, "IMU", 4096, nullptr, 2, nullptr);
   // Above the ESP-NOW task (3): the 5 ms goal writes keep their time while packets are handled.
   xTaskCreate(controlTask, "Control3D", 6144, nullptr, 4, nullptr);
 }

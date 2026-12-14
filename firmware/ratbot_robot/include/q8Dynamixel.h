@@ -49,9 +49,10 @@ class q8Dynamixel
     void lockMotion(bool locked) { _motionLocked = locked; }
     bool motionLocked() const { return _motionLocked; }
     // While 3D control drives the legs, parseData serves only its stick packets
-    // (13), battery, and a torque-off request (returns 14); every other packet
-    // is dropped without touching the bus.
+    // (13), battery, the head (10) and a torque-off request (returns 14);
+    // every other packet is dropped without touching the bus.
     void setJoystick(bool on) { _joystick = on; }
+    bool joystick() const { return _joystick; }
     // Command 13's fields: stick x, stick y (-1..1), sequence, mode.
     const float* stickFields() const { return _stickFields; }
     const float* probeExcursion() const { return _probeExcursion; }

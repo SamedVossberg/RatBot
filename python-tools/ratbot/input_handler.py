@@ -10,6 +10,7 @@ from control_config import (
     HEAD_KEYS,
     KEYBOARD_MAPPING,
     KEYBOARD_STICK,
+    TRIGGER_PULLED,
     check_joystick_compatible,
     get_joystick_mapping,
     apply_deadzone,
@@ -133,9 +134,15 @@ class InputHandler:
         return None
 
     def head_direction(self):
-        """-1 while the left arrow is held, +1 for the right arrow, else 0."""
+        """-1 while the left arrow or the left trigger is held, +1 for the right ones, else 0."""
         keys = pygame.key.get_pressed()
-        return int(bool(keys[HEAD_KEYS['right']])) - int(bool(keys[HEAD_KEYS['left']]))
+        right, left = bool(keys[HEAD_KEYS['right']]), bool(keys[HEAD_KEYS['left']])
+        pad = self.use_joystick and self.joystick is not None and self.joystick_mapping
+        if pad:
+            axes = self.joystick_mapping.get('axes', {})
+            pulled = lambda axis: axes.get(axis) is not None and self.joystick.get_axis(axes[axis]) > TRIGGER_PULLED
+            right, left = right or pulled('head_right'), left or pulled('head_left')
+        return int(right) - int(left)
 
     def is_movement_input(self):
         """

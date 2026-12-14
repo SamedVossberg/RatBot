@@ -54,6 +54,7 @@ constexpr uint16_t EXTRA_CYCLES = 60;      // slack on top of the steps a sweep 
 constexpr uint32_t RETURN_MS = 1500;
 constexpr int32_t RETURN_TOLERANCE = 23;   // 2 deg
 constexpr uint32_t IO_TIMEOUT = 20;
+constexpr uint32_t HEAD_RECHECK_MS = 1000;  // quick head moves skip the checks for this long after a full one
 
 // Per-joint outcome of a probe.
 enum Reason : uint16_t { NONE = 0, CONTACT = 1, OVERCURRENT = 2, BOUND = 3, HELD = 4 };
@@ -146,24 +147,37 @@ class Prober {
   // more than HEAD_PWM, so a bump is soft. If the head is released, its goal
   // is parked on the present position before torque comes on, so it cannot
   // jump; only ID 19 is torqued, the legs stay as they are.
-  bool moveHead(float deg, uint32_t ms) {
+  // quick (3D control writes the legs every 5 ms on the same bus): for
+  // HEAD_RECHECK_MS after a move that passed the checks, only the goal goes
+  // out, and the move time when it changes: one write instead of about eight.
+  bool moveHead(float deg, uint32_t ms, bool quick = false) {
     if (busy) return false;
     if (!(deg >= -HEAD_LIMIT_DEG)) deg = -HEAD_LIMIT_DEG;
     if (!(deg <= HEAD_LIMIT_DEG)) deg = HEAD_LIMIT_DEG;
     uint8_t id = FIRST_ID + HEAD_SLOT;
-    int32_t torque = 0, error = 1;
-    if (!read(TORQUE_ENABLE, id, torque) || !read(HARDWARE_ERROR_STATUS, id, error) || error) {
-      return false;
-    }
     if (ms > 5000) ms = 5000;
-    if (!write(GOAL_PWM, id, HEAD_PWM)) return false;
-    if (!torque) {
-      int32_t present;
-      if (!read(PRESENT_POSITION, id, present) || !write(GOAL_POSITION, id, present) ||
-          !write(TORQUE_ENABLE, id, 1)) return false;
+    const uint32_t now = millis();
+    if (!(quick && headChecked && now - headCheckedAt < HEAD_RECHECK_MS)) {
+      headChecked = false;
+      int32_t torque = 0, error = 1;
+      if (!read(TORQUE_ENABLE, id, torque) || !read(HARDWARE_ERROR_STATUS, id, error) || error) {
+        return false;
+      }
+      if (!write(GOAL_PWM, id, HEAD_PWM)) return false;
+      if (!torque) {
+        int32_t present;
+        if (!read(PRESENT_POSITION, id, present) || !write(GOAL_POSITION, id, present) ||
+            !write(TORQUE_ENABLE, id, 1)) return false;
+      }
+      headChecked = true;
+      headCheckedAt = now;
+      headMs = UINT32_MAX;     // the move time goes out again
     }
-    dxl.writeControlTableItem(PROFILE_VELOCITY, id, static_cast<int32_t>(ms), IO_TIMEOUT);
-    dxl.writeControlTableItem(PROFILE_ACCELERATION, id, static_cast<int32_t>(ms / 4), IO_TIMEOUT);
+    if (ms != headMs) {
+      dxl.writeControlTableItem(PROFILE_VELOCITY, id, static_cast<int32_t>(ms), IO_TIMEOUT);
+      dxl.writeControlTableItem(PROFILE_ACCELERATION, id, static_cast<int32_t>(ms / 4), IO_TIMEOUT);
+      headMs = ms;
+    }
     int32_t target = 4096 + static_cast<int32_t>(deg * TICKS_PER_DEG + (deg >= 0 ? 0.5f : -0.5f));
     return dxl.writeControlTableItem(GOAL_POSITION, id, target, IO_TIMEOUT);
   }
@@ -195,6 +209,9 @@ class Prober {
   Bus& dxl;
   volatile bool abortRequested = false;
   Joint joints[SLOTS];
+  bool headChecked = false;     // the head passed moveHead's checks at headCheckedAt (ms)
+  uint32_t headCheckedAt = 0;
+  uint32_t headMs = UINT32_MAX; // the move time the head holds
 
   bool read(uint8_t item, uint8_t id, int32_t& value) {
     value = dxl.readControlTableItem(item, id, IO_TIMEOUT);

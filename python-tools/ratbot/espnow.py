@@ -111,7 +111,11 @@ def decode_reply(values):
                 # started) and when it sent this reply (ms, wrapping at 65536).
                 'legs': tuple((v - 32768) / 20.0 for v in values[34:42]) if values[33] else None,
                 'heading': (values[42] - 32768) / 10000.0 if values[33] else None,
-                'robot_ms': values[43] if values[33] else None}
+                'robot_ms': values[43] if values[33] else None,
+                # The IMU task's searches that found no BNO085, and the times it closed a silent one and looked for
+                # it again (0 from firmware before them, which only looked once, at boot).
+                'imu_searches': values[44] if values[33] else None,
+                'imu_reopens': values[45] if values[33] else None}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:

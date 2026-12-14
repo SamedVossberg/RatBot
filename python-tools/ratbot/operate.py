@@ -51,6 +51,8 @@ GAIT_ACTIONS = ('reset', 'recover', 'jump', 'switch_gait', 'record', 'show_range
 # once the legs have stood still this long (a stopped trot eases them to the standing pose first).
 TILT_START = 0.3
 TILT_SETTLE_S = 0.5
+# Stand-up stages in which a motion is under way: switched-on 3D control waits for them to end.
+MOVING_STAGES = ('measuring', 'capping', 'gaining', 'rising', 'recovering', 'lowering', 'checking')
 
 # Helper Functions
 def move_xy(x, y, dur = 0, deg = True):
@@ -225,6 +227,27 @@ def advance_calibration():
         calibration.finish()
         refit(design)
 
+def resume_imu_walk():
+    """3D control is switched on but stopped (imu_walk.py): stand the robot up again or get it up when it needs
+    that, and start walking again once it stands. Returns what it did (ImuWalk.resume)."""
+    busy = stand_up.stage in MOVING_STAGES or (trot is not None and trot.walking)
+    step = imu_walk.resume(standing=stand_up.stage == 'standing', busy=busy)
+    if step == 'stand':
+        # Torque is off on the robot (it restarted, or a lost link switched it off). The GUI follows, so the
+        # stand-up reads the legs where they lie and arms them afresh, as T from lying.
+        q8.disable_torque()
+        stand_up.release()
+        stand_up.toggle()
+        log.info("3D control: standing the robot up again.")
+    elif step == 'get_up':
+        if recovery is None:
+            log.info("3D control: getting up is not available (its table did not load); press T once it lies "
+                     "on its feet.")
+        else:
+            stand_up.get_up(recovery)
+            log.info(f"3D control: getting up ({recovery.duration_s:.1f} s): keep hands clear of the legs.")
+    return step
+
 def calibration_keys(events):
     """Calibration owns the arrow keys and Enter while it is open."""
     for event in events:
@@ -338,9 +361,10 @@ while True:
 
     control_panel.handle_mouse(events)
     calibration.update()
-    if not calibration.active and not imu_walk.engaged:
-        # Head: arrows turn it inside its collision limits, Down centres it.
-        # (3D control owns the robot's servo bus while it runs.)
+    if not calibration.active:
+        # Head: arrows (or the pad's triggers) turn it inside its collision
+        # limits, Down centres it. In 3D control too: the robot takes head
+        # commands between its leg frames (firmware from 2026-12-14 on).
         if input_handler.keyboard_action_pressed_once('swap_head', events):
             head.swap_direction()
             log.info("Head left/right swapped.")
@@ -349,7 +373,7 @@ while True:
     if calibration.active:
         calibration_keys(events)
     elif input_handler.keyboard_action_pressed_once('change_legs', events):
-        if (sitting_pose.blocks_movement() or rearing_pose.blocks_movement() or imu_walk.engaged or
+        if (sitting_pose.blocks_movement() or rearing_pose.blocks_movement() or imu_walk.engaged or imu_walk.on or
                 (stand_up is not None and stand_up.stage in ('measuring', 'capping', 'gaining', 'rising',
                                                               'recovering', 'lowering'))):
             log.info("Finish the current pose before changing legs.")
@@ -445,25 +469,32 @@ while True:
                     imu_walk.stop()
                     if other:
                         log.info("Levelling the body first; press again.")
-            elif imu_pressed and imu_walk.wanted:
-                imu_walk.stop()
-                log.info("3D control: slowing to a stop.")
+            elif imu_pressed and (imu_walk.wanted or imu_walk.on):
+                imu_walk.switch_off()
+                log.info("3D control off: slowing to a stop.")
             elif imu_walk.wanted and (stand_pressed or get_up_pressed or rear_table_pressed or jump_pressed):
-                log.info("Press I to stop 3D control first.")
+                log.info("Press I to switch 3D control off first.")
+        elif imu_walk.on:
+            imu_walk.switch_off()
+            log.info("3D control off.")
         elif trot is not None and trot.walking:
             log.info("Release the walking keys before starting 3D control.")
         elif stand_up.stage == 'standing':
-            imu_walk.start()
-            log.info("3D control: starting (I stops it).")
+            imu_walk.switch_on()
+            log.info("3D control: starting. It stays on until I again, also when the robot stops by itself.")
         else:
             imu_walk.check_imu()
             log.info("Reading the IMU. Stand up first (T) to walk with 3D control.")
     elif stand_up is not None:
         # Legs with a per-leg model: stand up / lie down, the slow test trot
         # while standing, and battery. Everything single-model stays off.
-        moving_input = input_handler.is_movement_input()
+        if imu_walk.on and resume_imu_walk() == 'start':
+            # Walking again from now on: the robot drives the legs, so this frame's buttons start nothing else.
+            stand_pressed = get_up_pressed = rear_table_pressed = jump_pressed = None
+        # Switched on, the sticks belong to 3D control: no trot and no tilt from standing while it waits.
+        moving_input = input_handler.is_movement_input() and not imu_walk.on
         switch_pressed = input_handler.pressed_once('switch_gait', events)
-        tilt_stick = max(abs(v) for v in input_handler.right_stick())
+        tilt_stick = 0.0 if imu_walk.on else max(abs(v) for v in input_handler.right_stick())
         tilt_ready = tilt_ready or tilt_stick <= TILT_START
         if moving_input or (trot is not None and trot.walking) or stand_up.stage != 'standing':
             still_since = time.monotonic()
@@ -666,7 +697,7 @@ while True:
 
 if imu_walk.engaged:
     # Let 3D control slow to a stop before torque goes off.
-    imu_walk.stop()
+    imu_walk.switch_off()
     deadline = time.monotonic() + STOP_WAIT_S
     while imu_walk.engaged and time.monotonic() < deadline:
         loop_lock.release()             # the frame thread keeps sending the stop

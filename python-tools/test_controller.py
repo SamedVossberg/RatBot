@@ -109,6 +109,12 @@ class MappingTests(unittest.TestCase):
         self.assertEqual((mapping(sdl={})['axes']['tilt_horizontal'], mapping(sdl={})['axes']['tilt_vertical']), (2, 3))
         self.assertNotIn('tilt_vertical', mapping(sdl={}, name='Some Joystick')['axes'])
 
+    def test_the_triggers_turn_the_head(self):
+        """LT and RT by SDL name, XInput's numbers without a mapping, none for pads without them in their layout."""
+        self.assertEqual((mapping()['axes']['head_left'], mapping()['axes']['head_right']), (4, 5))
+        self.assertEqual((mapping(sdl={})['axes']['head_left'], mapping(sdl={})['axes']['head_right']), (4, 5))
+        self.assertNotIn('head_left', mapping(sdl={}, name='Some Joystick')['axes'])
+
     def test_every_layout_gives_each_action_its_own_button(self):
         for name in cc.JOYSTICK_CONFIG['controllers']:
             for sdl in (MACOS, {}):
@@ -149,6 +155,21 @@ class InputTests(unittest.TestCase):
         self.assertEqual(generic.right_stick(), (0.0, 0.0))
         self.assertEqual(ih.InputHandler(False).right_stick(), (0.0, 0.0))
 
+    def test_the_triggers_turn_the_head_as_the_arrows_do(self):
+        pad = Pad(axes=[0.0] * 6)
+        handler = self.handler(pad=pad)
+        with patch.object(pygame.key, 'get_pressed', return_value=Keys()):
+            for left, right, direction in ((-1.0, -1.0, 0), (0.0, 0.0, 0), (-1.0, 1.0, 1), (0.8, -1.0, -1),
+                                           (1.0, 1.0, 0), (0.2, 0.2, 0)):
+                pad.axes[4], pad.axes[5] = left, right            # released reads -1 or 0, pulled up to 1
+                self.assertEqual(handler.head_direction(), direction, (left, right))
+            pad.axes[4] = 1.0
+            self.assertEqual(ih.InputHandler(False).head_direction(), 0)
+        with patch.object(pygame.key, 'get_pressed', return_value=Keys(pygame.K_RIGHT)):
+            self.assertEqual(handler.head_direction(), 0)            # right arrow and left trigger
+            pad.axes[4] = -1.0
+            self.assertEqual(handler.head_direction(), 1)
+
     def test_keys_still_work_with_a_pad(self):
         handler = self.handler()
         t = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_t)]
@@ -188,6 +209,18 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(panel._pad.get('switch_gait'), 'A')
         keyboard = ControlPanel(ROOT / 'docs' / 'poses', design_key='BIOMIMETIC', model_view=False)
         self.assertEqual(keyboard._control('imu_walk'), 'I')
+
+    def test_the_head_row_shows_the_triggers(self):
+        rows = []
+        original = ControlPanel._pad_button
+        with patch.object(ControlPanel, '_pad_button', lambda self, panel, pad, *a: rows.append(pad)):
+            ControlPanel(ROOT / 'docs' / 'poses', True, mapping(), design_key='BIOMIMETIC', model_view=False)
+            self.assertIn('LT/RT', rows)
+            rows.clear()
+            ControlPanel(ROOT / 'docs' / 'poses', True, mapping(sdl={}, name='Some Joystick'),
+                         design_key='BIOMIMETIC', model_view=False)
+            self.assertNotIn('LT/RT', rows)
+        self.assertIs(ControlPanel._pad_button, original)
 
     def test_the_right_stick_has_a_row_with_a_pad(self):
         rows = []
@@ -272,6 +305,73 @@ class GuiTests(unittest.TestCase):
         self.assertLess(link.kinds().index('arm'), link.calls.index(sticks[0]))   # not before standing
         self.assertEqual(sticks[0][1], 0)                                         # the stop packet arms it
         self.assertIn(('stick', 3, 0.6, 0.5), sticks)
+
+    def test_3d_control_stays_on_through_a_robot_restart(self):
+        """RB from standing switches 3D control on. The robot restarts mid-walk (a brownout) and comes back with torque
+        off: the GUI releases the legs, stands the robot up again and walks on without another press. RT turns the
+        head meanwhile."""
+        from test_imu_walk import STAND
+
+        class Robot(FakeLink):
+            turn_offsets = [0] * 8
+            walked, restarted, powered, uptime = 0, False, True, 500
+
+            def send_stick(self, x, y, seq, mode, rx=0.0, ry=0.0):
+                self.calls.append(('stick', mode))
+                if mode != 1:
+                    return True
+                self.walked += 1
+                if self.walked == 40 and not self.restarted:
+                    self.restarted, self.powered, self.uptime = True, False, 2      # brownout
+                self.status(2 if self.powered else 0, 0 if self.powered else 10)    # 10: torque is off
+                return True
+
+            def status(self, state, reason):
+                d = [0] * 100
+                d[0], d[1], d[2], d[3] = 61005, state, reason, 3
+                d[4:12] = [32768] * 5 + [32768 - 10000, 32768, 32768]
+                d[26], d[27] = (9, self.uptime)
+                d[33], d[34:42] = 1, [32768 + round(a * 20) for a in STAND]
+                self._reply(d)
+
+            def arm(self, positions):
+                self.powered = True
+                return super().arm(positions)
+
+        link, pad = Robot(RESTING, SQURO_WALLS), Pad(axes=[0.0] * 6)
+        presses = []
+
+        def standing_then_rb(step):
+            def act():
+                standing = link.kinds().count('telemetry') >= 2
+                if standing and step not in presses:
+                    presses.append(step)
+                    pad.axes[5] = 1.0                                      # RT held from here on
+                    return [press(RB)]
+                return []
+            return act
+
+        script = {12: [press(A)]}
+        script.update({n: standing_then_rb('on') for n in range(13, 400)})
+        self.run_gui(script, frames=3000, pad=pad, link=link)
+        kinds = link.kinds()
+        sticks = [i for i, k in enumerate(kinds) if k == 'stick']
+        restart = next(i for i, c in enumerate(link.calls) if c == ('stick', 1) and link.walked and
+                       sum(1 for d in link.calls[:i + 1] if d == ('stick', 1)) == 40)
+        after = kinds[restart:]
+        self.assertTrue(link.restarted)
+        self.assertEqual(presses, ['on'])                                  # one press: it stayed on
+        self.assertIn('torque', after)                                     # the legs released...
+        released = restart + after.index('torque')
+        self.assertEqual(link.calls[released], ('torque', 0))
+        rearmed = released + kinds[released:].index('arm')                 # ...stood up again...
+        self.assertLess(released, rearmed)
+        walking_again = [i for i in sticks if i > rearmed and link.calls[i] == ('stick', 1)]
+        self.assertGreater(len(walking_again), 10)                         # ...and walking again
+        first_walk = link.calls.index(('stick', 1))
+        heads = [c for c in link.calls[first_walk:restart] if c[0] == 'head']
+        self.assertGreater(len(heads), 3)                                  # the head turned during 3D control
+        self.assertEqual([c[1] for c in heads], sorted((c[1] for c in heads), reverse=True))   # right: negative
 
 
 if __name__ == '__main__':

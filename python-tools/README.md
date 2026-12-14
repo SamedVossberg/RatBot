@@ -54,11 +54,12 @@ biomimetic legs:
 |---|---|---|
 | Left stick | W/A/S/D, Q/E | Walk and steer: the selected gait while standing, and in 3D control what the steering knob does |
 | Right stick | | Tilt the body toward where the stick points, while standing: up to 26° sideways, 13° forward or back (see [Tilting the body](#tilting-the-body-right-stick)) |
+| **LT** / **RT** | Left / Right | Turn the head left / right while held, also in 3D control |
 | **A** | T | Stand up / lie down |
 | **B** | F | Get up after a fall |
 | **X** | J | Jump (P gain 400) |
 | **Y** | U | Rear up / lower |
-| **RB** | I | Start / stop 3D control |
+| **RB** | I | Switch 3D control on / off (it stays on until pressed again) |
 | **LB** | G | Trots / learned gaits |
 | **View** | B | Battery level |
 | **Menu** | Esc | Exit and release torque |
@@ -342,8 +343,24 @@ standing pose into its gait in 0.5 s and then walks and steers from the left
 stick: push forward to walk (up to 0.6 m/s), back to walk backward (up to
 0.25 m/s), sideways to turn (up to 1 rad/s, a pivot with the stick centred
 vertically, an arc otherwise). Centre the stick once after the ease; until
-then the legs stand still. **I** again slows it to a stop and the GUI
-eases the legs back to the standing pose. While held, W/S and A/D push
+then the legs stand still. **I** again switches 3D control off: the robot
+slows to a stop and the GUI eases the legs back to the standing pose.
+
+**3D control stays on** until **I** again, whatever stops the robot. The
+GUI then does what it takes to walk again, and the log says what that is:
+
+| The robot stopped, or would not start, because | The GUI |
+|---|---|
+| It restarted (a brownout), or torque went off | Releases the legs and stands the robot up as **T** does, then walks on |
+| It tipped over | Gets it up as **F** does, 1 s later, then walks on. After two falls in a row without walking in between it waits until the robot is set on its feet (by hand, or **F**) |
+| The IMU went quiet or is not found yet, the stick stopped arriving, a leg probe runs, no answer | Tries again every second while the robot stands |
+
+While it waits the sticks start nothing else (no trot, no tilt from
+standing), the knob says what it waits for, and **I** switches it off.
+Keep clear of the legs: a restart or a fall can be followed by a stand-up
+or a get-up without a key press. The triggers turn the head in 3D control
+as well; the robot sends each head command between two leg frames as one
+servo write. While held, W/S and A/D push
 the stick halfway (about 0.22 m/s and 0.37 rad/s). Pressing **I** while not
 standing reads the IMU once and logs its gravity and gyro readings without
 moving anything.
@@ -515,12 +532,20 @@ the IMU silent, the BNO085's UART-SHTP or SPI mode is the fallback.
 
 When the BNO085 goes quiet, the robot enables its reports again after 200 ms,
 and resets it if they are still missing 300 ms later (then once a second).
+After 4 s without a report it closes the BNO085 and looks for it again. A
+BNO085 the robot did not find (at boot, or after closing it) it looks for
+every second. Before each search it checks the I2C bus: a BNO085 that kept
+running through a brownout of the ESP32 (no reset line reaches it) can hold
+SDA low, and the robot then clocks SCL until it lets go. Firmware before
+this looked only once, at boot, so after a brownout 3D control refused to
+start (no BNO085 IMU answers) until the robot was switched off and on.
 The status replies carry why the robot last started (field 26,
 `esp_reset_reason_t`: 9 is a brownout) and how long ago (27, s), and the IMU's
 record since: gaps past 50 ms and the longest gap in ms (28, 29), the
 watchdog's kicks (30 reports enabled again, 31 resets) and every BNO085 reset
-(32). The IMU check (I while lying down) prints them, and the log warns when
-the robot has restarted since its last reply. This works with the battery on,
+(32), the searches that found none (44) and the times it was closed and
+looked for again (45). The IMU check (I while lying down) prints them, and
+the log warns when the robot has restarted since its last reply. This works with the battery on,
 when the robot's USB port does not.
 
 The network and its tables live in `firmware/ratbot_robot/include/joystickPolicy.h`,
@@ -563,7 +588,7 @@ commands again and the body rests on its feet where the robot got to.
 Double-click brings it back to the middle of the floor. Firmware from before
 these replies (`firmware/ratbot_robot`, flash it again) sends no legs or
 heading: the view then keeps the standing legs and turns at the commanded
-rate.
+rate, and the log says so when 3D control starts.
 
 The view needs `mujoco` (in `requirements.txt`). Without it, or without
 OpenGL, the GUI shows the schematic picture as before and the log says why.

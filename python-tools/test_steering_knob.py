@@ -133,6 +133,7 @@ class PanelTests(unittest.TestCase):
     def test_the_status_follows_3d_control(self):
         class Walk:
             engaged, wanted, state, stick, tilting = True, True, 'walking', (0.2, 0.5), False
+            on, need = True, None
             status = {'needs_neutral': False, 'command': (0.31, -0.42)}
 
         walk = Walk()
@@ -151,6 +152,12 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.panel._knob_status(walk, self.pose), 'Tilting')
         self.draw(walk)
         self.assertTrue(self.panel._knob_shown)
+        # Switched on, stopped: what it waits for.
+        walk.engaged = walk.wanted = walk.tilting = False
+        self.assertEqual(self.panel._knob_status(walk, self.pose), 'Waiting to walk again')
+        walk.need = 'stand'
+        self.assertEqual(self.panel._knob_status(walk, self.pose), 'Standing up again')
+        self.draw(walk)
 
 
 class GuiTests(unittest.TestCase):
