@@ -5,7 +5,7 @@
 RatBot is a small quadruped robot shaped like a rat. It is built on [Q8bot](https://github.com/EricYufengWu/q8bot) by Yufeng (Eric) Wu. It uses the Q8bot main PCB, which the leg servos plug into directly without cables, eight DYNAMIXEL XL330-M077-T servos for the legs, an ESP-NOW link between two Seeed Studio XIAO ESP32C3 boards, and a Python control GUI on the laptop. Biomimetic double parallelogram limbs replace the Q8bot five bar legs, a head sits on a ninth servo, and a passive WIP tail is mounted at the back.
 
 <p align="center">
-  <img src="docs/public/RatBot_render_iso.jpg" alt="RatBot rendered from the CAD model" width="98%">
+  <img src="docs/public/RatBot_render_sitting.png" alt="CAD rendering of RatBot sitting upright" width="98%">
 </p>
 
 ## Hardware
@@ -21,7 +21,7 @@ RatBot is a small quadruped robot shaped like a rat. It is built on [Q8bot](http
 | IMU | BNO085 (Adafruit 4754) on the I2C bus, for walking and steering on the stick with the on-robot IMU policy ([3D control](python-tools/README.md#3d-control-walking-on-the-stick-with-the-imu-biomimetic-legs)) |
 
 <p align="center">
-  <img src="docs/public/RatBot_render_side.jpg" alt="RatBot side view" width="98%">
+  <img src="docs/public/RatBot_render_side.png" alt="Side view of RatBot standing on all four legs" width="98%">
 </p>
 
 The [RatBot parts list](docs/instructions/ratbot_parts.md) gives the print quantities for all 18 STL files and the off-the-shelf parts, read from the Fusion design the STLs were exported from.
