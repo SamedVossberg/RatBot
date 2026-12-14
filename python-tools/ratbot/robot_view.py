@@ -18,6 +18,11 @@ A new command is reached over its move time with the servos' time-based
 profile, so the picture moves the way the robot is told to. Telemetry, when
 there is some, puts the measured angles on the model instead.
 
+In 3D control the robot commands the legs itself, and follow_walk shows them
+from its replies instead. The body then leans as the robot's IMU reads,
+turns with its heading and walks off across the floor, leaving its path
+behind it (imu_walk.Track); the camera and the floor go along.
+
 Rendering takes 5 to 15 ms a frame, so it runs on its own thread at 30 frames
 a second, and the control loop only picks up finished frames. The model is
 loaded once, on the GUI thread, when the view first shows (see
@@ -48,6 +53,12 @@ PITCH_LIMIT = math.radians(20)       # body tilt shown at most
 # Default camera: front right, a little above, the nose towards the right.
 CAMERA = {'azimuth': 128.0, 'elevation': -16.0, 'distance': 0.31}
 LOOP_TOLERANCE = 1e-5                # m, loop pin residual Rig accepts
+# The floor moves with the robot in whole periods of its grid (two 25 mm
+# squares), so the lines stay where they are.
+FLOOR_PERIOD = 0.05
+TRAIL_WIDTH = 3                      # pixels, the path drawn behind the robot (a line: cheap at any length)
+TRAIL_LIFT = 0.0005                  # m above the floor
+STATUS_S = 0.02                      # 3D control's replies, one per policy step
 
 
 def available():
@@ -149,11 +160,18 @@ class Rig:
                 # towards the nose, y down), as the solver measures q1 and q2.
                 return math.degrees(math.atan2(-(point[2] - elbow_point[2]), point[0] - elbow_point[0]))
 
+            # Across the body the feet sit where their contact geoms are, on
+            # the body the ulna joint turns, outside the servo axes.
+            foot = model.jnt_bodyid[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f'{prefix}_BRG_F_ulna')]
+            contacts = [g for g in range(model.ngeom) if model.geom_bodyid[g] == foot and model.geom_contype[g]]
+            foot_y = (float(np.mean([(rotation.T @ (data.geom_xpos[g] - data.xpos[base]))[1] for g in contacts]))
+                      if contacts else shoulder_point[1])
             elbow_crank_pin, elbow = passive[3][2], passive[2][2]
             cad = (_near(leg_angle(elbow_crank_pin), self.solvers[leg].mount_pose[0]),
                    _near(leg_angle(elbow), self.solvers[leg].mount_pose[1]))
             self.legs.append({'a': elbow_adr, 'b': shoulder_adr, 'passive': [p[0] for p in passive],
-                              'sign': sign, 'cad': cad, 'shoulder_x': shoulder_point[0] * 1000.0})
+                              'sign': sign, 'cad': cad, 'shoulder_x': shoulder_point[0] * 1000.0,
+                              'foot_y': foot_y * 1000.0})
         head_adr, head_axis, _ = joint(HEAD_JOINT)
         self.head = (head_adr, 1.0 if head_axis[2] > 0 else -1.0)
         free = next(j for j in range(model.njnt) if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE)
@@ -188,12 +206,36 @@ class Rig:
         height = max(x * math.sin(pitch) + d * math.cos(pitch) for x, d in (front, hind))
         return height / 1000.0, pitch
 
-    def qpos(self, angles, head_deg=0.0):
+    def leaning_height(self, angles, roll, pitch):
+        """Height (m) that sets the lowest foot on the floor, the body leaning
+        by roll and pitch."""
+        height = 0.0
+        for leg, solver in enumerate(self.solvers):
+            q1, q2 = angles[leg * 2: leg * 2 + 2]
+            x = self.legs[leg]['shoulder_x'] + solver.pivots(q1, q2)['F'][0]
+            y, depth = self.legs[leg]['foot_y'], solver.contact_depth(q1, q2)
+            # How far the foot's contact point ends up below the base.
+            below = (x * math.sin(pitch) - y * math.cos(pitch) * math.sin(roll)
+                     + depth * math.cos(pitch) * math.cos(roll))
+            height = max(height, below)
+        return height / 1000.0
+
+    def qpos(self, angles, head_deg=0.0, gravity=None, place=(0.0, 0.0, 0.0)):
+        """Joint positions for the leg and head angles. The body rests on its
+        lowest front and hind feet; with ``gravity`` (body axes, from the IMU)
+        it leans that way instead, on its lowest foot. ``place`` is where it
+        stands: x, y (m) and its heading (rad, left positive)."""
         qpos = self.model.qpos0.copy()
         self.leg_qpos(qpos, angles)
-        height, pitch = self.body_pose(angles)
-        qpos[self.base: self.base + 3] = (0.0, 0.0, height)
-        qpos[self.base + 3: self.base + 7] = (math.cos(pitch / 2), 0.0, math.sin(pitch / 2), 0.0)
+        if gravity is None:
+            height, pitch = self.body_pose(angles)
+            roll = 0.0
+        else:
+            roll, pitch = lean_angles(gravity)
+            height = self.leaning_height(angles, roll, pitch)
+        x, y, heading = place
+        qpos[self.base: self.base + 3] = (x, y, height)
+        qpos[self.base + 3: self.base + 7] = body_quat(heading, pitch, roll)
         adr, sign = self.head
         qpos[adr] = sign * math.radians(head_deg)
         return qpos
@@ -229,6 +271,27 @@ def _context_on_gui_thread():
     """
     backend = os.environ.get('MUJOCO_GL', '').lower()
     return (backend or ('cgl' if sys.platform == 'darwin' else 'glfw')) == 'glfw'
+
+
+def lean_angles(gravity):
+    """(roll, pitch) in rad from gravity in body axes (x forward, y left, z
+    up): roll lowers the right side, pitch the nose, as body tilt counts them."""
+    gx, gy, gz = gravity
+    norm = math.sqrt(gx * gx + gy * gy + gz * gz) or 1.0
+    return math.atan2(-gy, -gz), math.asin(max(-1.0, min(1.0, gx / norm)))
+
+
+def body_quat(heading, pitch, roll=0.0):
+    """The base's orientation: turned by heading about the vertical, by pitch
+    about its y axis, by roll about its x axis (in that order)."""
+    def mul(a, b):
+        return (a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+                a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+                a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+                a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0])
+    yaw = (math.cos(heading / 2), 0.0, 0.0, math.sin(heading / 2))
+    tilt = (math.cos(pitch / 2), 0.0, math.sin(pitch / 2), 0.0)
+    return mul(mul(yaw, tilt), (math.cos(roll / 2), math.sin(roll / 2), 0.0, 0.0))
 
 
 def _near(angle, reference):
@@ -295,6 +358,10 @@ class RobotView:
         self._legs = Motion(self.rest_pose(design))
         self._head = Motion([0.0])
         self._head_sign = 1.0
+        self._gravity = None                 # 3D control: the lean the IMU reads
+        self._place = (0.0, 0.0, 0.0)        # x, y, heading
+        self._trail = []
+        self._walk_ids = (None, None)        # the ImuWalk legs and Track path last taken
         self.camera = dict(CAMERA)
         self._pixels = None
         self._frame_id = 0
@@ -358,6 +425,24 @@ class RobotView:
             if head.angle != self._head.target[0]:
                 self._head.go([float(head.angle)], MOVE_MS, self.clock())
 
+    def follow_walk(self, walk):
+        """Track an ImuWalk (3D control), every frame: the legs as the robot
+        reports driving them, its lean while it does, and where it has walked
+        to. Out of 3D control the legs follow the GUI's commands again and the
+        body rests on its feet, where the robot last got to."""
+        track = walk.track
+        with self._lock:
+            legs_id, trail_id = self._walk_ids
+            # Not the goals of the reply that ends a session: the GUI's own
+            # command to stand follows it.
+            if walk.engaged and walk.legs is not None and walk.legs_id != legs_id:
+                self._legs.go(walk.legs, STATUS_S * 1000.0, self.clock())
+            if track.version != trail_id:
+                self._trail = list(track.trail)
+            self._walk_ids = (walk.legs_id, track.version)
+            self._gravity = walk.lean
+            self._place = (track.x, track.y, track.heading)
+
     def orbit(self, dx, dy):
         self.camera['azimuth'] = (self.camera['azimuth'] - dx * 0.4) % 360.0
         self.camera['elevation'] = max(-80.0, min(-2.0, self.camera['elevation'] - dy * 0.3))
@@ -373,6 +458,11 @@ class RobotView:
         now = self.clock()
         with self._lock:
             return self._legs.at(now), self._head.at(now)[0] * self._head_sign
+
+    def body(self):
+        """(gravity or None, place, path) as they are being shown now."""
+        with self._lock:
+            return self._gravity, self._place, self._trail
 
     # --- frames ----------------------------------------------------------
     def surface(self):
@@ -419,6 +509,7 @@ class RobotView:
         data = mujoco.MjData(model)
         camera = mujoco.MjvCamera()
         option = mujoco.MjvOption()
+        floor = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, 'floor')
         try:
             renderer.scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = 0
             renderer.scene.flags[mujoco.mjtRndFlag.mjRND_FOG] = 1
@@ -426,13 +517,19 @@ class RobotView:
             while not self._stop.is_set():
                 started = time.monotonic()
                 angles, head = self.pose()
-                data.qpos[:] = rig.qpos(angles, head)
+                gravity, place, trail = self.body()
+                data.qpos[:] = rig.qpos(angles, head, gravity, place)
                 mujoco.mj_kinematics(model, data)
-                camera.lookat[:] = (0.0, 0.0, data.qpos[rig.base + 2] * 0.55)
+                x, y = place[:2]
+                # The floor goes along, in whole grid periods (a static geom: set where it is drawn).
+                data.geom_xpos[floor][:2] = (round(x / FLOOR_PERIOD) * FLOOR_PERIOD,
+                                             round(y / FLOOR_PERIOD) * FLOOR_PERIOD)
+                camera.lookat[:] = (x, y, data.qpos[rig.base + 2] * 0.55)
                 camera.azimuth = self.camera['azimuth']
                 camera.elevation = self.camera['elevation']
                 camera.distance = self.camera['distance']
                 renderer.update_scene(data, camera=camera, scene_option=option)
+                _draw_trail(renderer.scene, trail)
                 pixels = renderer.render()
                 with self._lock:
                     self._pixels = pixels
@@ -443,3 +540,20 @@ class RobotView:
         finally:
             self.ready = False
             renderer.close()
+
+
+def _draw_trail(scene, trail):
+    """The path the robot walked, as a line on the floor."""
+    import mujoco
+    import eth_theme as eth
+    count = min(len(trail) - 1, scene.maxgeom - scene.ngeom)
+    if count <= 0:
+        return
+    rgba = np.array(_rgba(eth.ACCENT, 0.9), dtype=np.float32)
+    points = trail[-count - 1:]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        geom = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_LINE, np.zeros(3), np.zeros(3), np.zeros(9), rgba)
+        mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_LINE, TRAIL_WIDTH,
+                             np.array([x0, y0, TRAIL_LIFT]), np.array([x1, y1, TRAIL_LIFT]))
+        scene.ngeom += 1

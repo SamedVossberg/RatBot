@@ -105,7 +105,13 @@ def decode_reply(values):
                 # again, BNO085 resets asked), the resets the BNO085 reported.
                 'reset_reason': values[26], 'uptime_s': values[27], 'imu_dropouts': values[28],
                 'imu_longest_gap_ms': values[29], 'imu_reenables': values[30], 'imu_resets_asked': values[31],
-                'imu_resets': values[32]}
+                'imu_resets': values[32],
+                # For the 3D view (None from firmware before them): the leg goals the robot last wrote (wire degrees,
+                # turn offsets included), its heading (rad about the vertical, left positive, from where the BNO085
+                # started) and when it sent this reply (ms, wrapping at 65536).
+                'legs': tuple((v - 32768) / 20.0 for v in values[34:42]) if values[33] else None,
+                'heading': (values[42] - 32768) / 10000.0 if values[33] else None,
+                'robot_ms': values[43] if values[33] else None}
     return {'kind': 'cap', 'pwm': values[1], 'confirmed': values[2]}
 
 class q8_espnow:

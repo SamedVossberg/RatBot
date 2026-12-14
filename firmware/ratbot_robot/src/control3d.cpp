@@ -19,7 +19,7 @@ const uint32_t IMU_RESET_MS = 500;     // still none: reset the BNO085, and agai
 const uint32_t IMU_RESET_EVERY_MS = 1000;
 const uint32_t LINK_EXPIRY_MS = 150;   // a stick older than this counts as centred, and must be centred again
 const uint32_t LINK_STOP_MS = 1000;    // no stick for this long: slow to a stop and hand back
-const uint32_t STATUS_MS = 200;
+const uint32_t STATUS_MS = 20;         // each policy step: the GUI's 3D view follows the legs and the body
 const int EASE_FRAMES = 100;           // 0.5 s from the standing pose into the gait
 const float UPRIGHT_Z = -0.85f;        // gravity's body z to start: tilted less than 32 deg
 const float FALL_Z = -0.5f;            // past 60 deg: stop at once
@@ -36,6 +36,7 @@ void toBody(const float c[3], float b[3]) {
 struct Imu {
   float gyro[3] = {0, 0, 0};   // rad/s, body axes
   float grav[3] = {0, 0, -1};  // unit, body axes
+  float heading = 0;           // rad about the vertical, left positive, from where the BNO085 started
   uint32_t gyroMs = 0, gravMs = 0;
 };
 
@@ -69,6 +70,7 @@ Reason reason = NONE;
 bool armed = true;          // a start needs a stop packet (mode 0) since the last walk ended
 bool needNeutral = true;
 uint16_t inferUs = 0, worstUs = 0, late = 0;
+float sentDeg[jp::JOINTS] = {0};   // the leg goals last written (wire degrees), for the GUI's 3D view
 JoystickControl ctl;
 BodyTilt tilt;
 
@@ -105,8 +107,11 @@ void imuTask(void*) {
         c[1] = -2.0f * (q.j * q.k + q.real * q.i);
         c[2] = -(1.0f - 2.0f * (q.i * q.i + q.j * q.j));
         toBody(c, b);
+        // Heading: the body's x axis (chip -y) turned into the world, about its z axis.
+        const float heading = atan2f(-(1.0f - 2.0f * (q.i * q.i + q.k * q.k)), -2.0f * (q.i * q.j - q.real * q.k));
         portENTER_CRITICAL(&lock);
         memcpy(imu.grav, b, sizeof(b));
+        imu.heading = heading;
         imu.gravMs = millis();
         portEXIT_CRITICAL(&lock);
       } else if (ev.sensorId == SH2_GYROSCOPE_CALIBRATED) {
@@ -178,13 +183,22 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
   d[30] = imuReenables;
   d[31] = imuResetsAsked;
   d[32] = imuResets;
+  // For the GUI's 3D view: the leg goals last written (wire degrees, 0.05 deg), the heading (0.1 mrad) and the time
+  // of this reply (ms, low 16 bits). d[33] marks the fields, which firmware before them leaves at 0.
+  d[33] = 1;
+  for (int i = 0; i < jp::JOINTS; ++i) d[34 + i] = enc(sentDeg[i], 20.0f);
+  d[42] = enc(m.heading, 10000.0f);
+  d[43] = static_cast<uint16_t>(now);
   send(d);
   worstUs = 0;
 }
 
 void write(const float deg[8]) {
   xSemaphoreTake(bus, portMAX_DELAY);
-  if (!torqueReq) q8->writeDegrees(deg);   // torque may have gone off while this waited for the bus
+  if (!torqueReq) {                         // torque may have gone off while this waited for the bus
+    q8->writeDegrees(deg);
+    memcpy(sentDeg, deg, sizeof(sentDeg));
+  }
   xSemaphoreGive(bus);
 }
 

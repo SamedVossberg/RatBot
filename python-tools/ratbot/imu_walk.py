@@ -10,6 +10,10 @@ quiet or it tips over.
 The right stick tilts the body (firmware include/bodyTilt.h): in 3D control while the robot stands still, and from the
 standing pose on its own, as a session of its own (start(tilt=True), mode 3) that the robot ends by itself once the body
 is level again and the legs are back in the standing pose.
+
+While a session runs the robot, not the GUI, commands the legs, so the GUI's 3D view (robot_view.py) takes them from the
+replies, which come every 20 ms: the leg goals the robot last wrote, its lean from the IMU's gravity, and where it has
+walked to (Track).
 """
 
 import math
@@ -41,12 +45,76 @@ IMU_STALE = 3
 RESETS = {0: 'unknown', 1: 'power-on', 2: 'reset pin', 3: 'software restart', 4: 'crash', 5: 'interrupt watchdog',
           6: 'task watchdog', 7: 'watchdog', 8: 'deep sleep', 9: 'brownout', 10: 'SDIO'}
 BROWNOUT = 9
+# Track: the path shown behind the robot keeps a point every TRAIL_STEP m, the last TRAIL_POINTS of them. A gap between
+# replies counts for at most MAX_STEP_S.
+TRAIL_STEP = 0.01
+TRAIL_POINTS = 1000
+MAX_STEP_S = 0.1
+WALKING = (2, 3)        # the reported states in which the policy moves the robot: walking, stopping
 
 
 def restart(reply):
     """Why the robot last started, from a TAG_JOY reply."""
     why = RESETS.get(reply['reset_reason'], f'reset reason {reply["reset_reason"]}')
     return why + (': the supply sagged, charge the battery' if reply['reset_reason'] == BROWNOUT else '')
+
+
+def wrap(angle):
+    """The angle in -pi..pi."""
+    return (angle + math.pi) % (2.0 * math.pi) - math.pi
+
+
+class Track:
+    """Where 3D control has walked the robot, for the 3D view: x and y on the floor (m), the heading (rad, left
+    positive, 0 with the nose along +x) and the path behind it, from the TAG_JOY replies.
+
+    The heading is the IMU's, carried on from where the last session left it (firmware before the 3D view's fields:
+    the turn rate command, integrated). The robot measures no speed, so the distance is its filtered speed command
+    integrated along the heading: the path shows where the robot was steered, and drifts from where it went as far as
+    it slips or falls short of the command.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        """Back to the middle of the floor, the nose along +x, no path."""
+        self.x = self.y = self.heading = 0.0
+        self.trail = [(0.0, 0.0)]
+        self.version = 0             # counts the changes to trail
+        self.begin()
+
+    def begin(self):
+        """A new session: its first reply's IMU heading is the one shown now, and no time has passed."""
+        self._imu_heading = self._robot_ms = self._clock = None
+
+    def update(self, reply, now):
+        """Follow one reply, which arrived at ``now`` (s, the laptop's clock). The time between two replies is the
+        robot's own when they carry it."""
+        if reply.get('robot_ms') is not None and self._robot_ms is not None:
+            dt = ((reply['robot_ms'] - self._robot_ms) % 65536) / 1000.0
+        else:
+            dt = 0.0 if self._clock is None else now - self._clock
+        dt = min(max(dt, 0.0), MAX_STEP_S)
+        self._robot_ms, self._clock = reply.get('robot_ms'), now
+        speed, turn = reply['command']
+        before = self.heading
+        if reply.get('heading') is None:
+            self.heading += turn * dt
+        else:
+            if self._imu_heading is not None:
+                self.heading += wrap(reply['heading'] - self._imu_heading)
+            self._imu_heading = reply['heading']
+        if reply['state'] not in WALKING:
+            return              # easing, tilting or stopped: the feet stay where they are
+        middle = (before + self.heading) / 2.0
+        self.x += speed * math.cos(middle) * dt
+        self.y += speed * math.sin(middle) * dt
+        last = self.trail[-1]
+        if math.hypot(self.x - last[0], self.y - last[1]) >= TRAIL_STEP:
+            self.trail.append((self.x, self.y))
+            del self.trail[:-TRAIL_POINTS]
+            self.version += 1
 
 
 class ImuWalk:
@@ -62,6 +130,9 @@ class ImuWalk:
         self.tilt = (0.0, 0.0)       # the right stick, the same way round
         self.tilting = False         # this session tilts the standing robot instead of walking
         self.status = None           # the last TAG_JOY reply
+        self.legs = None             # the leg goals the robot last reported writing, in model terms (3D view)
+        self.legs_id = 0             # counts the replies that set legs
+        self.track = Track()         # where it has walked to (3D view)
         self.messages = []           # (level, text) for the GUI's log
         self._seq = 0
         self._sent = -math.inf
@@ -73,6 +144,12 @@ class ImuWalk:
     def engaged(self):
         """Sending the stick: walking was asked for, or the robot has not stopped yet."""
         return self.wanted or self.state != 'off'
+
+    @property
+    def lean(self):
+        """Gravity in body axes (x forward, y left, z up) while the robot drives the legs, for the 3D view's lean;
+        None otherwise."""
+        return self.status['gravity'] if self.state != 'off' and self.status else None
 
     def start(self, tilt=False):
         """Ask to walk, or with tilt to tilt the standing body. A stop packet goes first: the robot starts only after
@@ -112,6 +189,8 @@ class ImuWalk:
         self.status = reply
         self.state = STATES[reply['state']] if reply['state'] < len(STATES) else 'off'
         self.reason = REASONS.get(reply['reason'], f'reason {reply["reason"]}')
+        if self.state != 'off' or before != 'off':
+            self._follow(reply, starting=before == 'off')
         uptime = reply.get('uptime_s', 0)
         if uptime:   # firmware before the robot's diagnostics sends 0
             if self._uptime is not None and uptime < self._uptime:
@@ -154,6 +233,17 @@ class ImuWalk:
         elif not self.tilting:
             self.messages.append(('info', '3D control stopped.'))
         return 'stopped'
+
+    def _follow(self, reply, starting):
+        """A reply from a running session (or the one that ends it): the legs and the track for the 3D view."""
+        if starting:
+            self.track.begin()
+        self.track.update(reply, self.clock())
+        if reply.get('legs') is not None:
+            # The robot's goals carry the whole turns the GUI added (espnow.set_turn_offsets); the model has none.
+            offsets = getattr(self.robot, 'turn_offsets', None) or [0] * 8
+            self.legs = [deg - 360 * turns for deg, turns in zip(reply['legs'], offsets)]
+            self.legs_id += 1
 
     @property
     def _title(self):

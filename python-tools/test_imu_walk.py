@@ -5,6 +5,7 @@ simulator's golden traces."""
 import os
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -25,17 +26,23 @@ def link():
     return robot
 
 
-def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=0, reset=1, imu=(0, 0, 0, 0, 0)):
-    """A TAG_JOY reply line as the controller dongle prints it. uptime 0: firmware before the robot's diagnostics."""
+def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=0, reset=1, imu=(0, 0, 0, 0, 0),
+           command=(0.3, -0.5), legs=None, heading=0.0, robot_ms=0):
+    """A TAG_JOY reply line as the controller dongle prints it. uptime 0: firmware before the robot's diagnostics;
+    legs None: firmware before the 3D view's fields (legs in wire degrees, heading in rad)."""
     d = [0] * 100
     d[0], d[1], d[2], d[3] = espnow.TAG_JOY, state, reason, 3
     d[4:7] = [32768 + 10, 32768 - 20, 32768]
     d[7:10] = [32768 + round(g * 10000) for g in gravity]
-    d[10:12] = [32768 + 300, 32768 - 500]
+    d[10:12] = [32768 + round(c * 1000) for c in command]
     d[12:19] = [420, 1800, 2, 17, 4, 1, 0x4A]
     d[20:26] = [32768 + round(v * 100) for v in (*tilt, -0.5, 1.25, 0.75, -0.25)]
     if uptime:
         d[26:33] = [reset, uptime, *imu]
+    if legs is not None:
+        d[33] = 1
+        d[34:42] = [32768 + round(deg * 20) for deg in legs]
+        d[42], d[43] = 32768 + round(heading * 10000), robot_ms % 65536
     return espnow.decode_reply(espnow.parse_values(' '.join(map(str, d))))
 
 
@@ -63,6 +70,11 @@ class LinkTests(unittest.TestCase):
         r = status(0, uptime=532, reset=9, imu=(3, 420, 2, 1, 4))
         self.assertEqual((r['reset_reason'], r['uptime_s'], r['imu_dropouts'], r['imu_longest_gap_ms'],
                           r['imu_reenables'], r['imu_resets_asked'], r['imu_resets']), (9, 532, 3, 420, 2, 1, 4))
+        self.assertEqual((r['legs'], r['heading'], r['robot_ms']), (None, None, None))   # firmware before the 3D view's
+        legs = (51.9, 106.95, 411.9, -253.0, -42.65, 76.4, -402.6, 436.4)                 # whole turns included
+        r = status(2, legs=legs, heading=-3.1416, robot_ms=65530)
+        self.assertEqual(r['legs'], legs)
+        self.assertEqual((r['heading'], r['robot_ms']), (-3.1416, 65530))
 
 
 class SessionTests(unittest.TestCase):
@@ -199,6 +211,85 @@ class SessionTests(unittest.TestCase):
         self.walk.feed(status(0, gravity=(0.0, 0.0, -1.0)))
         self.assertEqual(self.walk.messages[-1][1], 'IMU (BNO085 at 0x4A): gravity +0.00 +0.00 -1.00, '
                                                     'gyro +0.01 -0.02 +0.00 rad/s')
+
+
+STAND = (51.919, 106.98, 51.919, 106.98, -42.63, 76.426, -42.63, 76.426)
+
+
+class ViewTests(unittest.TestCase):
+    """What 3D control gives the GUI's 3D view: the legs the robot drives, its lean, and where it walked (Track)."""
+    def setUp(self):
+        self.clock = [0.0]
+        self.robot = link()
+        self.walk = iw.ImuWalk(self.robot, clock=lambda: self.clock[0])
+
+    def walk_for(self, seconds, command, turn=0.0, heading=3.0, state=2, start_ms=65000):
+        """Replies every 20 ms from the robot, turning at ``turn`` rad/s by its IMU heading; the last heading."""
+        for i in range(round(seconds / 0.02) + 1):
+            imu = iw.wrap(heading + turn * i * 0.02)
+            self.walk.feed(status(state, command=command, legs=STAND, heading=imu, robot_ms=start_ms + i * 20))
+        return imu
+
+    def test_the_legs_the_robot_drives_reach_the_view_in_model_terms(self):
+        self.robot.turn_offsets = [1, 0, 0, 0, 0, 0, 0, -1]
+        wire = [deg + 360 * turns for deg, turns in zip(STAND, self.robot.turn_offsets)]
+        self.walk.check_imu()
+        self.walk.feed(status(0, legs=wire))                       # an IMU check: no session
+        self.walk.start()
+        self.walk.feed(status(0, reason=8, legs=wire))             # refused
+        self.assertEqual((self.walk.legs, self.walk.legs_id, self.walk.lean), (None, 0, None))
+        self.walk.start()
+        self.walk.feed(status(1, gravity=(0.1, 0.0, -0.99), legs=wire))
+        for got, want in zip(self.walk.legs, STAND):
+            self.assertAlmostEqual(got, want, delta=0.03)
+        self.assertEqual((self.walk.legs_id, self.walk.lean), (1, (0.1, 0.0, -0.99)))
+        self.walk.stop()
+        self.assertEqual(self.walk.feed(status(0, reason=1, legs=wire)), 'stopped')
+        self.assertEqual((self.walk.legs_id, self.walk.lean), (2, None))
+        self.walk.feed(status(0, legs=wire))                       # nothing more after the session
+        self.assertEqual(self.walk.legs_id, 2)
+
+    def test_the_track_walks_the_commanded_speed_along_the_imu_heading(self):
+        track = self.walk.track
+        self.walk.start()
+        # A quarter turn left in 1 s at 0.2 m/s. The IMU heading starts wherever the BNO085 started and wraps past
+        # pi; the robot's clock wraps past 65535 ms.
+        last = self.walk_for(1.0, (0.2, 0.0), turn=math.pi / 2)
+        radius = 0.2 / (math.pi / 2)
+        self.assertAlmostEqual(track.heading, math.pi / 2, delta=1e-3)
+        self.assertAlmostEqual(track.x, radius, delta=1e-3)
+        self.assertAlmostEqual(track.y, radius, delta=1e-3)
+        self.assertGreater(len(track.trail), 15)
+        for (x0, y0), (x1, y1) in zip(track.trail, track.trail[1:]):
+            self.assertGreaterEqual(math.hypot(x1 - x0, y1 - y0), iw.TRAIL_STEP)
+        # Tilting or easing, the feet stay where they are; the heading still follows the IMU.
+        where = (track.x, track.y, len(track.trail))
+        self.walk_for(0.5, (0.3, 0.0), turn=0.4, heading=last, state=4)
+        self.assertEqual((track.x, track.y, len(track.trail)), where)
+        self.assertAlmostEqual(track.heading, math.pi / 2 + 0.2, delta=1e-3)
+        # A new session carries on from the heading shown, whatever the IMU reads by then.
+        self.walk.stop()
+        self.walk.feed(status(0, reason=1, legs=STAND))
+        shown = track.heading
+        self.walk.start()
+        self.walk_for(0.2, (0.0, 0.0), heading=-2.0)
+        self.assertAlmostEqual(track.heading, shown, delta=1e-6)
+        track.reset()
+        self.assertEqual((track.x, track.y, track.heading, track.trail), (0.0, 0.0, 0.0, [(0.0, 0.0)]))
+
+    def test_a_gap_in_the_replies_counts_for_at_most_a_tenth_of_a_second(self):
+        self.walk.start()
+        self.walk.feed(status(2, command=(0.5, 0.0), legs=STAND, robot_ms=1000))
+        self.walk.feed(status(2, command=(0.5, 0.0), legs=STAND, robot_ms=3000))
+        self.assertAlmostEqual(self.walk.track.x, 0.5 * iw.MAX_STEP_S)
+
+    def test_without_the_pose_fields_the_track_turns_at_the_commanded_rate(self):
+        self.walk.start()
+        for _ in range(51):
+            self.walk.feed(status(2, command=(0.0, 1.0)))
+            self.clock[0] += 0.02
+        self.assertAlmostEqual(self.walk.track.heading, 1.0, delta=1e-6)
+        self.assertIsNone(self.walk.legs)
 
 
 class KeyTests(unittest.TestCase):

@@ -13,9 +13,11 @@
 // Body tilt (bodyTilt.h): the right stick tilts the body toward where it points, from the GUI's standing pose (mode
 // 3: state TILTING, until the body is level again and the legs are back in that pose) and in 3D control while the gait
 // is parked. The left stick levels it first, then walks.
-// Replies (TAG_JOY): state, reason, IMU readings, filtered command and timing, every 200 ms while it runs, on every
-// change, and on mode 2. They also carry why the robot last started and how long ago, and the IMU's dropouts since: the
-// IMU task enables the reports again after 200 ms without one, and resets the BNO085 if that does not help.
+// Replies (TAG_JOY): state, reason, IMU readings, filtered command and timing, every 20 ms while it runs, on every
+// change, and on mode 2. They carry the leg goals last written and the IMU's heading too, so the GUI's 3D view shows
+// the legs, the lean and the path while the robot drives them itself. They also carry why the robot last started and
+// how long ago, and the IMU's dropouts since: the IMU task enables the reports again after 200 ms without one, and
+// resets the BNO085 if that does not help.
 #pragma once
 #include <Arduino.h>
 

@@ -1,4 +1,5 @@
 """Keyboard/joystick reference and the selected gait's illustration."""
+import math
 from pathlib import Path
 import pygame
 import eth_theme as eth
@@ -119,7 +120,7 @@ class ControlPanel:
 
     def handle_mouse(self, events):
         """The steering knob takes the drags that start on it. Elsewhere on the 3D view a drag turns it, scroll
-        zooms, a double-click resets it."""
+        zooms, a double-click resets it and brings the robot back to the middle of the floor."""
         if self._knob_shown:
             events = self.knob.handle_events(events, pygame.mouse.get_pressed()[0])
         else:
@@ -133,6 +134,8 @@ class ControlPanel:
                 now = pygame.time.get_ticks() / 1000.0
                 if now - self._last_click < DOUBLE_CLICK_S:
                     view.reset_camera()
+                    if self._imu_walk is not None:
+                        self._imu_walk.track.reset()
                 self._last_click = now
                 self._drag = event.pos
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
@@ -311,6 +314,8 @@ class ControlPanel:
         view = self._model_view(design)
         if view is not None and head is not None:
             view.follow_head(head)
+        if view is not None and self._imu_walk is not None:
+            view.follow_walk(self._imu_walk)
         frame = view.surface() if view is not None else None
         if getattr(pose, 'stage', None) == 'failed':
             diagnosis = pose.diagnosis
@@ -402,10 +407,20 @@ class ControlPanel:
             title = WALKING_TITLES.get(trot.direction, f'{trot.profile.title.capitalize()}, forward')
         else:
             title = STAGE_TITLES.get(stage, 'Standing')
+        walk = self._imu_walk
         self._text(window, 'MUJOCO MODEL', 18, eth.ACCENT, (x + 28, y + 23))
         self._text(window, title, 44, eth.TEXT_PRIMARY, (x + 28, y + 47))
-        self._text(window, 'The simulation model from Fusion, in the pose last sent to the robot.',
-                   23, eth.TEXT_SECONDARY, (x + 28, y + 95))
+        if walk is not None and walk.engaged:
+            subtitle = 'The legs as the robot drives them, leaning as its IMU reads.'
+        else:
+            subtitle = 'The simulation model from Fusion, in the pose last sent to the robot.'
+        self._text(window, subtitle, 23, eth.TEXT_SECONDARY, (x + 28, y + 95))
+        track = walk.track if walk is not None else None
+        if track is not None and (walk.engaged or len(track.trail) > 1 or track.heading):
+            # Where 3D control has walked it: forward and left of where it started, and its heading.
+            self._text(window, f'{track.x:+.2f} m forward   {track.y:+.2f} m left   heading '
+                               f'{math.degrees(track.heading):+.0f}\N{DEGREE SIGN}',
+                       20, eth.TEXT_SECONDARY, (x + 28, y + PICTURE.height - 56))
         self._text(window, design.title.upper() + ' LEG', 18, eth.TEXT_MUTED, (x + 628, y + 23))
         self._text(window, 'Drag to turn  /  scroll to zoom  /  double-click to reset', 18,
                    eth.TEXT_MUTED, (x + 28, y + PICTURE.height - 30))

@@ -14,12 +14,15 @@ sys.path.insert(0, str(ROOT / 'ratbot'))
 sys.path.insert(0, str(ROOT))
 import pygame
 import espnow
+import imu_walk as iw
 import robot_view as rv
 import squro_gait as sg
 from control_panel import ControlPanel
 from leg_designs import BIOMIMETIC
 from stand_up import StandUp
 
+# A spot on the 3D view away from the steering knob.
+PICTURE_SPOT = (500, 300)
 needs_mujoco = unittest.skipUnless(rv.available(), 'mujoco or the model files are not installed')
 
 
@@ -161,6 +164,28 @@ class RigTests(unittest.TestCase):
         for z in self.feet():
             self.assertGreater(z, -2e-4)
 
+    def test_the_imu_lean_tilts_the_body_onto_its_lowest_foot(self):
+        stand = sg.standing_positions(BIOMIMETIC)
+        level = self.rig.qpos(stand, gravity=(0.0, 0.0, -1.0))
+        self.assertAlmostEqual(level[self.rig.base + 2], sg.STAND_DEPTH / 1000, delta=1e-4)
+        roll, pitch = math.radians(8), math.radians(-5)         # right side down, nose up
+        gravity = (math.sin(pitch), -math.cos(pitch) * math.sin(roll), -math.cos(pitch) * math.cos(roll))
+        for got, want in zip(rv.lean_angles(gravity), (roll, pitch)):
+            self.assertAlmostEqual(got, want)
+        self.data.qpos[:] = self.rig.qpos(stand, gravity=gravity, place=(0.4, -0.2, math.radians(90)))
+        self.mujoco.mj_kinematics(self.model, self.data)
+        base = self.mujoco.mj_name2id(self.model, self.mujoco.mjtObj.mjOBJ_BODY, 'base')
+        axes = self.data.xmat[base].reshape(3, 3)                # columns: the body's x, y, z in the world
+        self.assertGreater(axes[1, 0], 0.99)                      # heading 90 deg: the nose along +y
+        self.assertAlmostEqual(axes[2, 0], -math.sin(pitch), delta=1e-9)
+        self.assertAlmostEqual(axes[2, 1], math.cos(pitch) * math.sin(roll), delta=1e-9)
+        self.assertEqual(list(self.data.qpos[self.rig.base: self.rig.base + 2]), [0.4, -0.2])
+        fl, fr, bl, br = self.feet()
+        self.assertAlmostEqual(min(fl, fr, bl, br), 0.0, delta=1e-3)
+        self.assertGreater(min(fl, fr, bl, br), -1e-3)
+        self.assertLess(fr, fl)                                   # the right feet lower than the left
+        self.assertLess(br, bl)
+
     def test_a_positive_head_angle_turns_the_nose_left(self):
         mj = self.mujoco
         head = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, 'XL330_M077_T_11')
@@ -216,6 +241,53 @@ class ViewTests(unittest.TestCase):
             panel.set_design('Q8')
             self.assertIsNone(panel.robot_view)
             self.assertFalse(view._thread.is_alive())
+        finally:
+            panel.close()
+            pygame.quit()
+
+
+    def test_the_view_follows_3d_control(self):
+        from test_imu_walk import STAND, link, status
+        pygame.init()
+        window = pygame.Surface((1280, 800))
+        panel = ControlPanel(ROOT / 'docs' / 'poses')
+        panel.set_design('BIOMIMETIC')
+        robot = link()
+        robot.turn_offsets = [0] * 8
+        walk = iw.ImuWalk(robot)
+        frame = sg.SquroTrot(BIOMIMETIC, profiles=[sg.FAST]).trajectories['TROT_FAST']['f'][5]
+        gravity = (0.05, -0.1, -0.99)
+        pose = StandUp(BIOMIMETIC, robot=None)
+        try:
+            panel.robot_command(sg.standing_positions(BIOMIMETIC), 0)
+            self.wait_for_frame(panel.robot_view)
+            walk.start()
+            for i in range(30):
+                walk.feed(status(2, gravity=gravity, command=(0.3, 0.0), legs=frame, heading=0.5, robot_ms=i * 20))
+            panel.draw(window, 'TROT', pose, imu_walk=walk)
+            view = panel.robot_view
+            self.assertEqual(panel.active_preview, 'MODEL')
+            for got, want in zip(view._legs.target, frame):
+                self.assertAlmostEqual(got, want, delta=0.03)
+            lean, place, trail = view.body()
+            self.assertEqual(lean, gravity)
+            self.assertAlmostEqual(place[0], 0.3 * 29 * 0.02)
+            self.assertEqual(place[1:], (0.0, 0.0))
+            self.assertEqual(trail, walk.track.trail)
+            self.wait_for_frame(view)
+            # The reply that ends the session: the GUI's own command to stand shows, not the robot's last goals.
+            walk.stop()
+            walk.feed(status(0, reason=1, legs=frame, heading=0.5, robot_ms=600))
+            panel.robot_command(sg.standing_positions(BIOMIMETIC), 500)
+            panel.draw(window, 'TROT', pose, imu_walk=walk)
+            self.assertEqual(view._legs.target, sg.standing_positions(BIOMIMETIC))
+            self.assertIsNone(view.body()[0])
+            self.assertAlmostEqual(view.body()[1][0], walk.track.x)
+            # A double-click on the view brings the robot back to the middle of the floor.
+            click = (PICTURE_SPOT, pygame.MOUSEBUTTONDOWN)
+            panel.handle_mouse([pygame.event.Event(click[1], button=1, pos=click[0]) for _ in range(2)])
+            panel.draw(window, 'TROT', pose, imu_walk=walk)
+            self.assertEqual(view.body()[1:], ((0.0, 0.0, 0.0), [(0.0, 0.0)]))
         finally:
             panel.close()
             pygame.quit()

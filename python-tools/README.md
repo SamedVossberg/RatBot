@@ -548,6 +548,23 @@ its lowest front and hind feet; nothing is simulated, so the robot walks on
 the spot. Drag the picture to turn the view, scroll to zoom, double-click to
 reset.
 
+In 3D control (**I**) and while the right stick tilts the body, the robot
+drives the legs itself, so the view follows its status replies instead,
+which come every 20 ms while it runs: the leg goals it last wrote, the
+gravity its IMU reads and its heading. The body leans as the IMU reads and
+rests on its lowest foot, turns with the robot and walks off across the floor,
+leaving its path behind as a blue line; the camera and the floor go along.
+The bottom left of the view says how far it has gone, forward and left of
+where it started, and its heading. The robot measures no speed, so the
+distance is its filtered speed command integrated along the IMU heading: the
+path shows where the robot was steered and drifts from where it went as far as
+it slips or falls short. Once 3D control stops, the legs follow the GUI's
+commands again and the body rests on its feet where the robot got to.
+Double-click brings it back to the middle of the floor. Firmware from before
+these replies (`firmware/ratbot_robot`, flash it again) sends no legs or
+heading: the view then keeps the standing legs and turns at the commanded
+rate.
+
 The view needs `mujoco` (in `requirements.txt`). Without it, or without
 OpenGL, the GUI shows the schematic picture as before and the log says why.
 It renders on its own thread at 30 frames a second; on an M1 Pro the GUI loop
