@@ -53,7 +53,7 @@ biomimetic legs:
 | Controller | Key | Action |
 |---|---|---|
 | Left stick | W/A/S/D, Q/E | Walk and steer: the selected gait while standing, and in 3D control what the steering knob does |
-| Right stick | | Tilt the body toward where the stick points, while standing (see [Tilting the body](#tilting-the-body-right-stick)) |
+| Right stick | | Tilt the body toward where the stick points, while standing: up to 26° sideways, 13° forward or back (see [Tilting the body](#tilting-the-body-right-stick)) |
 | **A** | T | Stand up / lie down |
 | **B** | F | Get up after a fall |
 | **X** | J | Jump (P gain 400) |
@@ -428,32 +428,44 @@ gives a positive third gyro value. If a sign is wrong, fix `toBody` in
 ### Tilting the body (right stick)
 
 Standing, push the Xbox right stick and the body tilts toward it: right lowers
-the right side, forward lowers the nose. Let go and it stays tilted for a
-second, levels, and the legs go back to the standing pose. It works from the
-standing pose (**A** / **T**) and in 3D control whenever the left stick is
-centred and the robot stands still. The left stick (or any button) levels the
-body first and then does its job; in 3D control walking starts about 0.3 s to
-0.8 s later than usual, once the legs are back in the gait's pose.
+the right side, forward lowers the nose. First the robot sets its feet: two
+quick diagonal steps (front left with hind right, then front right with hind
+left) into a shorter, slightly lower stance, where the legs have the most room
+to tilt. Then the body leans, setting off gently and settling without
+overshoot, like a critically damped spring (95 % there in 0.6 s). Let go and
+it levels the same way, holds the stance for a second, and steps back to the
+standing pose. It works from the standing pose (**A** / **T**) and in 3D
+control whenever the left stick is centred and the robot stands still. The
+left stick (or any button) levels the body first and then does its job; in 3D
+control walking starts up to about 1.2 s later than usual, once the legs are
+back in the gait's pose.
 
 It runs on the robot (`firmware/ratbot_robot/include/bodyTilt.h`), like 3D
 control: the laptop sends the raw right stick in the 3D control packet
-(special command 13, fields 5 and 6; mode 3 tilts from standing). First the
-feet ease in 0.5 s to the tilt stance, the standing pose 4 mm lower. Then each
-foot moves straight up or down in its leg's plane by its lever arm times the
-sine of the angle. The legs have no sideways joint, so a roll also shifts the
-body sideways over the feet. The reachable tilt is a diamond, so a diagonal
-reaches less than a straight push:
+(special command 13, fields 5 and 6; mode 3 tilts from standing). The tilt
+stance puts the front feet 10 mm further back and the hind feet 4 mm further
+forward than the standing pose, with the body 5 mm lower. The feet step there
+(8 mm lift, 0.2 s a step), because they cannot slide there: friction holds
+them and the servos only strain. In the stance each foot moves straight up or
+down in its leg's plane by its lever arm times the sine of the angle. The legs
+have no sideways joint, so a roll also shifts the body sideways over the feet.
+The reachable tilt is a diamond, so a diagonal reaches less than a straight
+push:
 
 | Direction | Tilt at full stick |
 |---|---|
-| Right / left | 19° |
-| Nose down | 9.5° |
-| Nose up | 8.5° |
-| Diagonals | about 6° roll and 6° pitch |
+| Right / left | 26° |
+| Nose down | 13.75° |
+| Nose up | 12.75° |
+| Diagonals | about 9° roll and 9° pitch |
 
-Every pose the tilt can send, a degree past each edge included, keeps the
-trots' margins (leg gap, change points, fold, knee clearance) and the joints'
-travel: `test_body_tilt.py` checks them, and
+Every pose the tilt can send, a degree past each edge and every moment of the
+steps included, keeps the trots' margins (leg gap, change points, fold, knee
+clearance) and the joints' travel. That holds stepping from the standing pose
+and from each of 3D control's parked poses. Each foot reaches its new place at
+the top of its lift and then sets straight down: a hind foot that lifted
+before moving would bring its knee too close to the front leg when 3D control
+parks the feet close together. `test_body_tilt.py` checks the margins, and
 `firmware/ratbot_robot/test_host/test_tilt.cpp` checks the rest on the host:
 
 ```bash
@@ -462,27 +474,36 @@ c++ -std=c++17 -O2 -I include test_host/test_tilt.cpp -o /tmp/q8-tilt && /tmp/q8
 ```
 
 A slow IMU trim (up to 3°) pulls the measured tilt to the asked one. It
-counts from the IMU's reading in the tilt stance, so a sloped floor or a
-crooked IMU does not count as tilt. On the MuJoCo silicone model the body tilts
-further than asked: 1.10 to 1.37 times at the model's servo stiffness, up to
-1.43 times with softer servos, about 1.0 to 1.15 times with servos twice as
-stiff. It stood in every case. The trim takes back up to 3° of that. At full
-nose-down the hind feet slide about 11 mm in that model; everywhere else they
-slide under 7 mm.
+counts from the IMU's reading before the feet move, so a sloped floor or a
+crooked IMU does not count as tilt, but a stance the steps left a little
+crooked does.
+
+On the MuJoCo silicone model (the firmware's own tilt code in closed loop with
+the simulated IMU, at the model's servo stiffness, 0.8 times and twice it) the
+robot stood in every case. Full stick measured 25 to 27° of roll, 12.5 to
+13.5° nose down and 13.5 to 14° nose up, and the diagonals about 9 to 10.5°
+roll with 8 to 10.5° pitch. The model's servos are soft: there, the steps mostly dip
+the body instead of lifting the feet, and the feet reach only part of the
+stance (the first front foot 3 to 8 mm of its 10 mm, more with stiffer
+servos). The tilt still comes out as asked, and the servos stay under a third
+of their torque limit, as standing costs a fifth. At full roll the feet slide
+up to about 13 mm; everywhere else under 7 mm. Back in the standing pose
+the feet sit up to 4 mm from where they started. **Watch the first tilts on the robot**: whether the feet
+really lift in the steps, and how far the stance creeps.
 
 The status replies carry the tilt the legs make (fields 20 and 21), the IMU's
-tilt since the tilt stance (22, 23) and the trim (24, 25), in 0.01° (roll
+tilt since before the steps (22, 23) and the trim (24, 25), in 0.01° (roll
 right side down, pitch nose down), offset by 32768. While it tilts from
 standing, the line under the 3D view shows the tilt. The robot refuses to
 start a tilt from standing for the same reasons as 3D control, and when the
 legs are not in the standing pose. It stops by itself the same way too, but
-always levels and puts the legs back in the standing pose first, except
-when it tips past 60°. **Check the IMU signs (above) before tilting**: with a
-wrong sign the trim pushes the wrong way, by up to 3° or until the tilt
-reaches its limit.
+always levels and steps back to the standing pose first, except when it
+tips past 60°. **Check the IMU signs (above) before tilting**: with a wrong
+sign the trim pushes the wrong way, by up to 3° or until the tilt reaches
+its limit.
 
-The limits, the slew (60°/s), the trim and the tilt stance's height are
-constants at the top of `bodyTilt.h`. After changing them, run
+The limits, the spring (OMEGA) and its top speed, the trim, the steps and the
+tilt stance are constants at the top of `bodyTilt.h`. After changing them, run
 `test_body_tilt.py`.
 
 **Firmware.** Flash `firmware/ratbot_robot` (both the robot and the dongle

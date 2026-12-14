@@ -3,16 +3,23 @@
 // (special command 13, mode 3), and in 3D control while the walking policy is parked (left stick centred).
 //
 // The legs move only in their own vertical plane, so a tilt is four foot depths. Each foot keeps its place along the
-// body and moves up or down by its lever arm times the sine of the angle (about 73 mm along the body, 37.4 mm across),
-// through the legs' closed-form kinematics (python-tools/ratbot/squro_solver.py). Before the body tilts, the feet ease
-// in 0.5 s from where they stand to the tilt stance: the GUI's standing pose, 4 mm lower (DEPTH). Lower than that and
-// the short legs run out of fold; higher and the long legs out of knee travel. The tilt stays inside a diamond
-// (ROLL_MAX, NOSE_*_MAX) that python-tools/test_body_tilt.py checks against every gait safety margin and the joints'
-// travel, with at least 1 deg to spare in every direction.
+// body and moves up or down by its lever arm times the sine of the angle (about 66 mm along the body, 37.4 mm across),
+// through the legs' closed-form kinematics (python-tools/ratbot/squro_solver.py). Before the body tilts, the robot sets
+// its feet in the tilt stance (TILT_X, DEPTH): from the GUI's standing pose the front feet 10 mm back, the hind
+// feet 4 mm forward, the body 5 mm lower. There each leg has the most room up and down; further out the knees run out of
+// travel stretching and of clearance folding. The feet cannot slide there (friction holds them and the servos only
+// strain), so they step, as in one trot stride on the spot: FL and HR lift and move, then FR and HL, each foot over its
+// new place at the top of its lift (STEP_LIFT) and then straight down, while the body sinks. A foot that lifts before
+// moving would bring a hind knee too close to the front leg when 3D control parks the feet close together. Going back,
+// the same steps in reverse. The tilt stays inside a diamond (ROLL_MAX, NOSE_*_MAX) that python-tools/test_body_tilt.py
+// checks against every gait safety margin and the joints' travel, with at least 1 deg to spare in every direction.
+//
+// The tilt follows the stick like a critically damped spring (OMEGA): it sets off and settles smoothly, with no
+// overshoot, rather than at a constant speed with a jolt at either end.
 //
 // A slow IMU trim, at most TRIM_MAX, makes up for servo sag: it pulls the measured tilt to the stick's. The measured
-// tilt counts from where the IMU reads in the tilt stance before tilting, so a sloped floor or a crooked IMU mount
-// does not count as tilt.
+// tilt counts from where the IMU read before the feet moved, so a sloped floor or a crooked IMU mount does not count
+// as tilt, but a stance the steps left a little crooked does.
 //
 // No Arduino in it: test_host/test_tilt.cpp checks it on the host.
 #pragma once
@@ -22,14 +29,17 @@ namespace tilt {
 
 constexpr float DEADZONE = 0.1f;        // stick, as the left stick's; then linear to the diamond's edge
 // The reachable tilt (deg): |roll| / ROLL_MAX + |pitch| / NOSE_DOWN_MAX (or NOSE_UP_MAX) <= 1.
-constexpr float ROLL_MAX = 19.0f, NOSE_DOWN_MAX = 9.5f, NOSE_UP_MAX = 8.5f;
-constexpr float SLEW = 60.0f;           // deg/s
+constexpr float ROLL_MAX = 26.0f, NOSE_DOWN_MAX = 13.75f, NOSE_UP_MAX = 12.75f;
+constexpr float OMEGA = 8.0f;           // rad/s: a full push is 95 % there in 0.6 s
+constexpr float SLEW = 90.0f;           // deg/s, the most it ever moves
 constexpr float TRIM_MAX = 3.0f;        // deg; 0 turns the IMU trim off
 constexpr float TRIM_RATE = 2.0f;       // 1/s, the trim's integral gain
 constexpr float DT = 0.02f;             // s per step
-constexpr int EASE_STEPS = 25;          // 0.5 s between the legs' pose and the tilt stance
+constexpr int EASE_STEPS = 20;          // 0.4 s between the legs' pose and the tilt stance: two 0.2 s steps
+constexpr float STEP_LIFT = 8.0f;       // mm, how high a foot lifts stepping there (the slow trot's)
 constexpr int HOLD_STEPS = 50;          // 1 s with the stick centred, then the legs ease back
-constexpr float DEPTH = 66.0f;          // mm, ground below the servo axes in the tilt stance (standing: 70)
+constexpr float DEPTH = 65.0f;          // mm, ground below the servo axes in the tilt stance (standing: 70)
+constexpr float TILT_X[2] = {36.0f, -16.0f};   // mm, front and hind foot x in the tilt stance (standing: Leg::x)
 
 // The GUI's standing pose, wire degrees (FL, FR, HL, HR; elbow crank, shoulder crank): squro_gait.standing_positions.
 constexpr float STANCE_DEG[8] = {51.919f, 106.98f, 51.919f, 106.98f, -42.63f, 76.426f, -42.63f, 76.426f};
@@ -40,7 +50,7 @@ constexpr float STANCE_TOLERANCE = 1.0f;   // deg: the legs count as standing th
 constexpr float D = 19.5f, L1 = 34.87f;
 struct Leg {
   float l2, footOffset, branch, mount[2];   // humerus end to foot, foot direction, IK branch, mounting pose
-  float contact, x;                          // foot reference to the ground; foot x in the stance
+  float contact, x;                          // foot reference to the ground; foot x in the standing pose
 };
 constexpr Leg FRONT = {40.607f, -26.312f, 1.0f, {52.660f, 129.021f}, 19.1f, 45.935f};
 constexpr Leg HIND = {59.4223f, 186.5385f, -1.0f, {-41.286f, 57.000f}, 1.1f, -20.334f};
@@ -80,7 +90,7 @@ inline bool neutral(float x, float y) { return fabsf(x) <= DEADZONE && fabsf(y) 
 // Scales (roll, pitch) back onto the diamond if it lies outside. True if it had to.
 inline bool clampShape(float t[2]) {
   const float s = fabsf(t[0]) / ROLL_MAX + fabsf(t[1]) / (t[1] >= 0.0f ? NOSE_DOWN_MAX : NOSE_UP_MAX);
-  if (s <= 1.0f) return false;
+  if (s <= 1.0f + 1e-5f) return false;   // on the edge after rounding counts as inside
   t[0] /= s;
   t[1] /= s;
   return true;
@@ -106,10 +116,11 @@ inline void target(float x, float y, float out[2]) {
 
 class BodyTilt {
  public:
-  float cmd[2] = {0, 0};        // roll, pitch (deg) the stick asks for, slewed; roll lowers the right side, pitch the nose
+  float cmd[2] = {0, 0};        // roll, pitch (deg) the stick asks for, smoothed; roll lowers the right side, pitch the nose
+  float rate[2] = {0, 0};       // cmd's rate (deg/s)
   float trim[2] = {0, 0};       // the IMU trim (deg)
   float angle[2] = {0, 0};      // the tilt the legs make: cmd plus trim, inside the diamond
-  float measured[2] = {0, 0};   // the IMU's tilt since the stance (deg), the last one read in the stance
+  float measured[2] = {0, 0};   // the IMU's tilt since before the feet moved (deg), the last one read in the stance
   int ease = 0;                 // 0: the legs' own pose .. EASE_STEPS: the tilt stance
 
   void reset() { *this = BodyTilt(); }
@@ -123,20 +134,27 @@ class BodyTilt {
     hold = !allowed ? 0 : pushed ? HOLD_STEPS : (hold > 0 ? hold - 1 : 0);
     float want[2] = {0, 0};
     if (allowed && ease == EASE_STEPS) target(sx, sy, want);   // the feet reach the stance first
-    for (int d = 0; d < 2; ++d) cmd[d] += clampf(want[d] - cmd[d], -SLEW * DT, SLEW * DT);
+    for (int d = 0; d < 2; ++d) {
+      rate[d] = clampf(rate[d] + (OMEGA * OMEGA * (want[d] - cmd[d]) - 2.0f * OMEGA * rate[d]) * DT, -SLEW, SLEW);
+      cmd[d] += rate[d] * DT;
+      if (fabsf(want[d] - cmd[d]) < 0.3f && fabsf(rate[d]) < 3.0f) cmd[d] = want[d], rate[d] = 0.0f;   // arrived
+    }
     const bool tilted = cmd[0] != 0.0f || cmd[1] != 0.0f;
     ease = pushed || hold > 0 || tilted ? (ease < EASE_STEPS ? ease + 1 : EASE_STEPS) : (ease > 0 ? ease - 1 : 0);
     if (ease == 0) {
       trim[0] = trim[1] = 0.0f;
       based = false;
     }
-    if (ease == EASE_STEPS && fresh) {
+    if (ease > 0 && fresh) {
       const float now[2] = {asinf(clampf(-grav[1], -1, 1)) / DEG, asinf(clampf(grav[0], -1, 1)) / DEG};
-      if (!based) {
+      if (!based) {   // as it stood before the feet moved
         base[0] = now[0];
         base[1] = now[1];
         based = true;
       }
+    }
+    if (ease == EASE_STEPS && fresh && based) {
+      const float now[2] = {asinf(clampf(-grav[1], -1, 1)) / DEG, asinf(clampf(grav[0], -1, 1)) / DEG};
       float next[2], t[2];
       for (int d = 0; d < 2; ++d) {
         measured[d] = now[d] - base[d];
@@ -150,18 +168,20 @@ class BodyTilt {
     clampShape(angle);
   }
 
-  // The legs' wire degrees for now: from (the pose the legs would hold, wire degrees without whole turns) eased toward
+  // The legs' wire degrees for now: from (the pose the legs would hold, wire degrees without whole turns) stepped toward
   // the tilt stance, then tilted. False, and out untouched, if a foot is out of reach (the host test makes sure none
   // is).
   bool pose(const float from[8], float out[8]) const {
     using namespace tilt;
-    const float w = weight();
+    const float w = weight(), e = static_cast<float>(ease) / EASE_STEPS;
     float x[4], y[4], centre = 0.0f;
     for (int l = 0; l < 4; ++l) {
       float fx, fy;
       fk(l, from[2 * l], from[2 * l + 1], fx, fy);
-      x[l] = fx + w * (leg(l).x - fx);
-      y[l] = fy + w * (DEPTH - leg(l).contact - fy);
+      const float u = clampf(2.0f * e - (l == 0 || l == 3 ? 0.0f : 1.0f), 0.0f, 1.0f);   // this leg's step, 0..1
+      const float v = clampf(2.0f * u, 0.0f, 1.0f);   // there at the top of the lift, then straight down
+      x[l] = fx + v * v * (3.0f - 2.0f * v) * (TILT_X[l / 2] - fx);
+      y[l] = fy + w * (DEPTH - leg(l).contact - fy) - STEP_LIFT * sinf(3.14159265f * u);
       centre += (AXIS[l] + x[l]) / 4.0f;
     }
     const float roll = sinf(angle[0] * DEG), pitch = sinf(angle[1] * DEG);
@@ -181,6 +201,6 @@ class BodyTilt {
 
  private:
   int hold = 0;              // steps left before easing back with the stick centred
-  float base[2] = {0, 0};    // the IMU's roll, pitch in the stance before tilting (deg)
+  float base[2] = {0, 0};    // the IMU's roll, pitch before the feet moved (deg)
   bool based = false;
 };

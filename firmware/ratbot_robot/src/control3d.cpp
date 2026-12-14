@@ -168,7 +168,7 @@ void sendStatus(const Imu& m, bool fresh, uint32_t now, uint16_t seq) {
   d[19] = static_cast<uint16_t>(ctl.level);   // stand mode: 0 parked, jp::GATE_FADE walking
   for (int i = 0; i < 2; ++i) {                // body tilt, 0.01 deg: roll (right side down), pitch (nose down)
     d[20 + i] = enc(tilt.angle[i], 100.0f);    // the legs' tilt, trim included
-    d[22 + i] = enc(tilt.measured[i], 100.0f); // the IMU's since the tilt stance
+    d[22 + i] = enc(tilt.measured[i], 100.0f); // the IMU's since before the feet moved
     d[24 + i] = enc(tilt.trim[i], 100.0f);
   }
   d[26] = esp_reset_reason();                  // why the robot last started (esp_reset_reason_t): 9 brownout

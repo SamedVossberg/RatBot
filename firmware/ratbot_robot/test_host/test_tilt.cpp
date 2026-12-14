@@ -55,7 +55,7 @@ static void poses(F f) {
     float from[8];
     if (p < 0) memcpy(from, STANCE_DEG, sizeof(from));
     else parked(p, from);
-    for (int e : {1, 5, 10, 15, 20, 24}) {
+    for (int e = 1; e < EASE_STEPS; ++e) {
       t.ease = e;
       for (int n = 0; n < 9; ++n) {
         const float a = n * PI_F / 4.0f, deg = n < 8 ? (TRIM_MAX + 1.0f) * t.weight() : 0.0f;
@@ -156,26 +156,40 @@ int main(int argc, char** argv) {
   assert(t.pose(STANCE_DEG, q));
   for (int l = 0; l < 4; ++l) {
     fk(l, q[2 * l], q[2 * l + 1], x, y);
-    assert(fabsf(y + leg(l).contact - DEPTH) < 1e-3f);    // level, 4 mm lower than standing
+    assert(fabsf(y + leg(l).contact - DEPTH) < 1e-3f && fabsf(x - TILT_X[l / 2]) < 1e-3f);   // level, in the stance
   }
 
-  // From standing: the feet reach the stance (0.5 s) before the body tilts, then it slews at SLEW.
+  // From standing: the feet reach the stance (0.5 s) before the body tilts. Then it sets off gently, speeds up and
+  // settles without overshoot: 95 % there in about 0.6 s, the rest soon after.
   t.reset();
   for (int n = 1; n <= EASE_STEPS; ++n) {
     t.step(1.0f, 0.0f, true, LEVEL, false);
     assert(t.ease == n && t.cmd[0] == 0.0f);
   }
-  t.step(1.0f, 0.0f, true, LEVEL, false);
-  assert(fabsf(t.cmd[0] - SLEW * DT) < 1e-4f);
-  int n = 0;
-  while (t.cmd[0] < ROLL_MAX - 1e-4f && n < 100) t.step(1.0f, 0.0f, true, LEVEL, false), ++n;
-  assert(n == 15);   // 19 deg at 1.2 deg a step
-  // Let go: level in the same time, the stance held for HOLD_STEPS from the release, then 0.5 s back.
+  int n = 0, peak = 0;
+  float last = 0.0f, fastest = 0.0f;
+  while (t.cmd[0] < 0.95f * ROLL_MAX && n < 100) {
+    t.step(1.0f, 0.0f, true, LEVEL, false);
+    const float moved = t.cmd[0] - last;
+    if (n == 0) assert(moved < 0.2f * ROLL_MAX * OMEGA * DT);   // a gentle start
+    if (moved > fastest) fastest = moved, peak = n;
+    last = t.cmd[0];
+    ++n;
+  }
+  assert(n >= 27 && n <= 33 && peak >= 3 && peak <= 8 && fastest <= SLEW * DT + 1e-4f);
+  for (int k = 0; k < 60; ++k) {
+    t.step(1.0f, 0.0f, true, LEVEL, false);
+    assert(t.cmd[0] <= ROLL_MAX + 1e-4f);                       // no overshoot
+  }
+  assert(fabsf(t.cmd[0] - ROLL_MAX) < 1e-4f && t.rate[0] == 0.0f);   // arrived
+  // Let go: level in about a second, the stance held until then and for HOLD_STEPS from the release, then 0.5 s back.
+  int levelled = -1;
   for (n = 0; t.engaged(); ++n) {
     t.step(0.0f, 0.0f, true, LEVEL, false);
-    assert(n >= HOLD_STEPS - 1 || t.ease == EASE_STEPS);   // the 50th centred step starts the ease back
+    if (levelled < 0 && t.cmd[0] == 0.0f) levelled = n;
+    assert(t.cmd[0] >= 0.0f && (levelled < 0 || n >= HOLD_STEPS - 1 || t.ease == EASE_STEPS));
   }
-  assert(n == HOLD_STEPS - 1 + EASE_STEPS);
+  assert(levelled >= 35 && levelled <= 60 && n == (levelled > HOLD_STEPS - 1 ? levelled : HOLD_STEPS - 1) + EASE_STEPS);
   assert(t.angle[0] == 0.0f && t.angle[1] == 0.0f);
   // A quick push again within the hold does not ease out and back in.
   t.reset();
@@ -186,14 +200,29 @@ int main(int argc, char** argv) {
   // Not allowed (left stick, stop, stick or IMU lost): no hold, it levels and eases back at once.
   for (n = 0; n < 40; ++n) t.step(0.0f, 1.0f, true, LEVEL, false);
   for (n = 0; t.engaged(); ++n) t.step(0.0f, 1.0f, false, LEVEL, false);
-  assert(n <= 8 + EASE_STEPS);
-  // The first and last steps of the ease barely move a parked pose.
+  assert(n <= 60 + EASE_STEPS);
+  // The first step of the ease moves a parked pose no faster than a trot swings. Stepping to the stance, a foot is
+  // either on the ground or its pair is: FL with HR first, FR with HL after.
   float from[8], out[8];
   parked(17, from);
   t.reset();
   t.step(0.5f, 0.5f, true, LEVEL, false);
   assert(t.ease == 1 && t.pose(from, out));
-  for (int i = 0; i < 8; ++i) assert(fabsf(out[i] - from[i]) < 0.5f);
+  for (int i = 0; i < 8; ++i) assert(fabsf(out[i] - from[i]) < 4.0f);
+  for (int e = 1; e < EASE_STEPS; ++e) {
+    t.ease = e;
+    t.angle[0] = t.angle[1] = 0.0f;
+    assert(t.pose(STANCE_DEG, out));
+    float lift[4];
+    for (int l = 0; l < 4; ++l) {
+      fk(l, out[2 * l], out[2 * l + 1], x, y);
+      const float w = t.weight();
+      lift[l] = (70.0f + w * (DEPTH - 70.0f)) - (y + leg(l).contact);   // above the floor the body sinks to
+    }
+    assert(fabsf(lift[0] - lift[3]) < 1e-3f && fabsf(lift[1] - lift[2]) < 1e-3f);
+    assert(lift[0] < 1e-3f || lift[1] < 1e-3f);
+    assert(fmaxf(lift[0], lift[1]) <= STEP_LIFT + 1e-3f);
+  }
 
   // IMU trim: servos making 80 % of the tilt end up at the asked tilt; on a sloped floor too.
   BodyTilt s = settle(0.5f, 0.0f, 0.8f, 0.0f, 1.0f, 300);
