@@ -33,7 +33,7 @@ STICK_ANY = ((0, 1), (0, -1), (-1, 0), (1, 0))
 # Centre of the controller column in the controls panel.
 PAD_X = 352
 # Under the knob while 3D control is switched on but waits to walk again (ImuWalk.need).
-WAITING = {'stand': 'Standing up again', 'get_up': 'Getting up'}
+WAITING = {'stand': 'Standing up again'}
 
 
 class ControlPanel:
@@ -390,6 +390,8 @@ class ControlPanel:
     def _knob_status(self, walk, pose):
         start = self._control('imu_walk')
         if walk is not None and walk.on and not walk.engaged:
+            if walk.need is None and getattr(pose, 'stage', None) != 'standing':
+                return f'Stand it up ({self._control("stand")}) to walk'
             return WAITING.get(walk.need, 'Waiting to walk again')
         if walk is None or not walk.engaged:
             if getattr(pose, 'stage', None) == 'standing':

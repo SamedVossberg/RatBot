@@ -259,31 +259,24 @@ class SwitchedOnTests(unittest.TestCase):
         self.later(iw.RETRY_S)
         self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
 
-    def test_a_fall_gets_up_after_a_pause_twice_in_a_row_then_waits(self):
+    def test_a_fall_releases_torque_and_walks_on_once_stood_up(self):
+        """No get-up by itself: the GUI releases torque ('fell'); once T or F has stood the robot up it walks on."""
         self.walk.switch_on()
         self.walk.feed(status(2))
-        for fall in range(iw.AUTO_GET_UPS):                 # it falls again before it walks
-            self.assertEqual(self.walk.feed(status(0, reason=iw.FELL)), 'fell')
-            self.assertEqual(self.walk.need, 'get_up')
-            self.assertIsNone(self.walk.resume(standing=True, busy=False))
-            self.later(iw.GET_UP_PAUSE_S)
-            self.assertEqual(self.walk.resume(standing=True, busy=False), 'get_up')
-            self.assertIsNone(self.walk.resume(standing=False, busy=True))      # getting up
-            self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
-            self.walk.feed(status(1))                                           # easing: not walking yet
         self.assertEqual(self.walk.feed(status(0, reason=iw.FELL)), 'fell')
-        self.assertIsNone(self.walk.need)                                       # no third get-up...
-        self.assertIn('set it on its feet', self.notes()[-1])
-        self.later(iw.RETRY_S)
-        self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')  # ...it tries once set upright
-        self.walk.feed(status(0, reason=8))                                     # not upright yet
+        self.assertTrue(self.walk.on)
+        self.assertIsNone(self.walk.need)
+        self.assertIn('torque released', self.notes()[-1])
+        for _ in range(5):                                  # lying, released: it waits, whatever the time
+            self.later(iw.RETRY_S)
+            self.assertIsNone(self.walk.resume(standing=False, busy=False))
+        self.assertIsNone(self.walk.resume(standing=False, busy=True))         # T standing it up
+        self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
+        self.walk.feed(status(0, reason=8))                 # stood up, but not upright: tries again, no motion
         self.assertIsNone(self.walk.need)
         self.later(iw.RETRY_S)
-        self.walk.resume(standing=True, busy=False)
-        self.walk.feed(status(2))                                               # walking again: the count restarts
-        self.assertEqual(self.walk.get_ups, 0)
-        self.walk.feed(status(0, reason=iw.FELL))
-        self.assertEqual(self.walk.need, 'get_up')
+        self.assertEqual(self.walk.resume(standing=True, busy=False), 'start')
+        self.assertIsNone(self.walk.feed(status(1)))
 
     def test_torque_off_or_a_restart_stands_it_up_again(self):
         self.walk.switch_on()

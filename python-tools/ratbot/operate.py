@@ -228,8 +228,8 @@ def advance_calibration():
         refit(design)
 
 def resume_imu_walk():
-    """3D control is switched on but stopped (imu_walk.py): stand the robot up again or get it up when it needs
-    that, and start walking again once it stands. Returns what it did (ImuWalk.resume)."""
+    """3D control is switched on but stopped (imu_walk.py): stand the robot up again when torque went off on it, and
+    start walking again once it stands. Returns what it did (ImuWalk.resume)."""
     busy = stand_up.stage in MOVING_STAGES or (trot is not None and trot.walking)
     step = imu_walk.resume(standing=stand_up.stage == 'standing', busy=busy)
     if step == 'stand':
@@ -239,13 +239,6 @@ def resume_imu_walk():
         stand_up.release()
         stand_up.toggle()
         log.info("3D control: standing the robot up again.")
-    elif step == 'get_up':
-        if recovery is None:
-            log.info("3D control: getting up is not available (its table did not load); press T once it lies "
-                     "on its feet.")
-        else:
-            stand_up.get_up(recovery)
-            log.info(f"3D control: getting up ({recovery.duration_s:.1f} s): keep hands clear of the legs.")
     return step
 
 def calibration_keys(events):
@@ -670,11 +663,17 @@ while True:
     # Drain replies while sitting as well as while operating a gait.
     replies, lines = drain()
     for reply in replies:
-        if imu_walk.feed(reply) == 'stopped':
+        outcome = imu_walk.feed(reply)
+        if outcome == 'stopped':
             # The robot handed the legs back, treading in place: ease to the standing pose.
             home = trot.home if trot is not None else standing_positions(fitted_design)
             q8.move_all(home, 500, False)
             stand_up.set_commanded(home)
+        elif outcome == 'fell':
+            # Tipped over: the legs go limp instead of fighting the fall or getting up by themselves. T (or F)
+            # stands the robot up again, and switched-on 3D control then walks on.
+            q8.disable_torque()
+            stand_up.release()
         if (reply['kind'] == 'telemetry' and fitted_design.per_leg and not q8.torque_on and
                 all(reply['servos'].get(11 + i, {}).get('responding') for i in range(8))):
             # Released legs: the 3D view shows where they actually are.

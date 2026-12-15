@@ -373,6 +373,56 @@ class GuiTests(unittest.TestCase):
         self.assertGreater(len(heads), 3)                                  # the head turned during 3D control
         self.assertEqual([c[1] for c in heads], sorted((c[1] for c in heads), reverse=True))   # right: negative
 
+    def test_a_fall_in_3d_control_releases_torque_and_a_walks_on(self):
+        """The robot tips over in switched-on 3D control: the GUI releases torque and does not get it up by itself.
+        A stands it up again, and it walks on without another RB."""
+        from test_imu_walk import STAND
+
+        class Robot(FakeLink):
+            turn_offsets = [0] * 8
+            walked, fallen = 0, False
+
+            def send_stick(self, x, y, seq, mode, rx=0.0, ry=0.0):
+                self.calls.append(('stick', mode))
+                if mode != 1:
+                    return True
+                self.walked += 1
+                fall = self.walked == 40
+                self.fallen = self.fallen or fall
+                d = [0] * 100
+                d[0], d[1], d[2], d[3] = 61005, 0 if fall else 2, 4 if fall else 0, 3    # 4: tipped over
+                d[4:12] = [32768] * 5 + [32768 - 10000, 32768, 32768]
+                d[33], d[34:42] = 1, [32768 + round(a * 20) for a in STAND]
+                self._reply(d)
+                return True
+
+        link, presses = Robot(RESTING, SQURO_WALLS), []
+
+        def when(ready, button, step):
+            def act():
+                if ready() and step not in presses:
+                    presses.append(step)
+                    return [press(button)]
+                return []
+            return act
+
+        standing = lambda: link.kinds().count('telemetry') >= 2
+        released = lambda: link.fallen and ('torque', 0) in link.calls
+        script = {12: [press(A)]}
+        script.update({n: when(standing, RB, 'on') for n in range(13, 400)})
+        # Lying released for a while (nothing moves), then A.
+        script.update({n: when(released, A, 'stand') for n in range(900, 1000)})
+        self.run_gui(script, frames=3000, link=link)
+        self.assertEqual(presses, ['on', 'stand'])
+        fall = [i for i, c in enumerate(link.calls) if c == ('stick', 1)][39]
+        after = link.calls[fall + 1:]
+        self.assertEqual(after[0], ('torque', 0))                          # released at once
+        stood = next(i for i, c in enumerate(after) if c[0] == 'telemetry')
+        self.assertFalse(any(c[0] in ('move', 'arm') for c in after[:stood]))      # no get-up by itself
+        self.assertNotIn(('stick', 1), after[:stood])
+        rearmed = stood + [c[0] for c in after[stood:]].index('arm')       # A stood it up...
+        self.assertGreater(after[rearmed:].count(('stick', 1)), 10)        # ...and it walks on
+
 
 if __name__ == '__main__':
     unittest.main()

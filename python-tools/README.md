@@ -352,13 +352,14 @@ GUI then does what it takes to walk again, and the log says what that is:
 | The robot stopped, or would not start, because | The GUI |
 |---|---|
 | It restarted (a brownout), or torque went off | Releases the legs and stands the robot up as **T** does, then walks on |
-| It tipped over | Gets it up as **F** does, 1 s later, then walks on. After two falls in a row without walking in between it waits until the robot is set on its feet (by hand, or **F**) |
+| It tipped over | Releases torque at once, so the legs go limp instead of fighting the fall; nothing gets it up by itself. Once **T** (or **F**) has stood it up again, it walks on |
 | The IMU went quiet or is not found yet, the stick stopped arriving, a leg probe runs, no answer | Tries again every second while the robot stands |
 
 While it waits the sticks start nothing else (no trot, no tilt from
 standing), the knob says what it waits for, and **I** switches it off.
-Keep clear of the legs: a restart or a fall can be followed by a stand-up
-or a get-up without a key press. The triggers turn the head in 3D control
+Keep clear of the legs: a restart can be followed by a stand-up without a
+key press. A fall outside switched-on 3D control (while tilting from
+standing) releases torque too. The triggers turn the head in 3D control
 as well; the robot sends each head command between two leg frames as one
 servo write. While held, W/S and A/D push
 the stick halfway (about 0.22 m/s and 0.37 rad/s). Pressing **I** while not
@@ -389,7 +390,7 @@ applies the deadzone, the curve and the slew limits itself. It stops by itself:
 | **I**, or no stick for 1 s | Slows to a stop, then hands the legs back |
 | Stick older than 150 ms | Treats it as centred; it counts again once centred |
 | IMU silent for 50 ms | Slows to a stop |
-| Tilted past 60° | Stops at once and holds the last goal; **F** gets it up |
+| Tilted past 60° | Stops at once; the GUI then releases torque, and **T** or **F** stands it up again |
 | Torque off (**Esc**, a lost link) | Stops at once |
 
 **Stand mode.** With the stick centred and the command down to zero for
