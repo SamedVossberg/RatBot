@@ -72,13 +72,6 @@ class FakeRobot:
         sense = 1 if ac.DRIVES[servo['id']] == ac.DRIVES[place.id] else -1
         servo['pos'] += 1024 * sense * (1 if toward_nose else -1)
 
-    def turn_into_range(self, prompt=''):
-        for servo in self.servos.values():
-            place = ac.PLACES[servo['id']]
-            error = servo['pos'] - place.target
-            if abs(error) > place.travel - ac.MARGIN:
-                servo['pos'] -= 300 if error > 0 else -300
-
     # The link.
     def command(self, command, until, timeout):
         self.sent.append(command)
@@ -122,15 +115,12 @@ class FakeRobot:
             if any((self.by_id(i) or {}).get('state') != 'ok' for i in ac.PLACES):
                 return 'ASSEMBLY REFUSED: ID11 configuration, torque, communication or health check failed.'
             for i in ids:
-                if abs(self.by_id(i)['pos'] - ac.PLACES[i].target) > ac.PLACES[i].travel:
-                    return f'ASSEMBLY REFUSED: ID{i} position or RAM settings outside checked range.'
-            for i in ids:
                 self.by_id(i)['pos'] = ac.PLACES[i].target
             self.holding = ids
             if self.stops:
                 self.stops -= 1
                 self._stop = f'ASSEMBLY ABORT: ID{ids[0]} telemetry/read check failed.'
-            return 'ASSEMBLY READY: measured targets reached; holding up to 5 minutes.'
+            return 'ASSEMBLY READY: measured targets reached; holding until RELEASE or !.'
         if command == 'RELEASE':
             self.holding = ()
             return 'ASSEMBLY RELEASED: torque OFF; profiles/output restored.'
@@ -202,14 +192,13 @@ def guide(robot, answers=None, **hooks):
     """A guide and a person who powers up, plugs in and turns horns when asked."""
     actions = {'once a servo answers': lambda p: (robot.power_on(), robot.plug_next()),
                'once it answers': robot.plug_next, 'horn now': robot.turn_named,
-               'every horn is in range': robot.turn_into_range,
                'every servo is back': robot.power_cycle, **hooks}
     person = FakeUI(answers=answers, hooks=actions)
     return ac.Guide(robot, person), person
 
 
 class ConstantTests(unittest.TestCase):
-    def test_targets_travel_and_drive_modes_match_the_firmware(self):
+    def test_targets_and_drive_modes_match_the_firmware(self):
         assembly = (SRC / 'squro_assembly.h').read_text()
         setup = (SRC / 'servo_setup.h').read_text()
 
@@ -222,8 +211,6 @@ class ConstantTests(unittest.TestCase):
         self.assertEqual(array(assembly, 'FRONT_TARGETS'), ac.FRONT_TARGETS)
         self.assertEqual(array(assembly, 'REAR_TARGETS'), ac.REAR_TARGETS)
         self.assertEqual(value(assembly, 'HEAD_TARGET'), ac.HEAD_TARGET)
-        self.assertEqual((value(assembly, 'FRONT_TRAVEL'), value(assembly, 'REAR_TRAVEL'),
-                          value(assembly, 'HEAD_TRAVEL')), (ac.FRONT_TRAVEL, ac.REAR_TRAVEL, ac.HEAD_TRAVEL))
         self.assertEqual(array(setup, 'DRIVES'), tuple(ac.DRIVES[i] for i in range(11, 20)))
         self.assertEqual(array(setup, 'OFFSETS'), tuple(ac.OFFSETS[i] for i in range(11, 20)))
         for servo, place in ac.PLACES.items():          # Every target in its power-up window.
@@ -408,14 +395,13 @@ class ServoTests(unittest.TestCase):
 
 
 class LegTests(unittest.TestCase):
-    def test_a_horn_too_far_round_is_turned_by_hand_first(self):
+    def test_a_horn_far_round_is_driven_without_turning_it_by_hand(self):
         robot = FakeRobot(positions={11: 2100, 12: 7900})
         g, person = guide(robot)
         self.assertTrue(g.run('FL'))
         text = person.all()
-        self.assertRegex(text, r'Servo 11 \(front-left, nose end\).*TOP of the horn moves toward the NOSE')
-        self.assertRegex(text, r'Servo 12 .*TOP of the horn moves toward the TAIL')
-        self.assertEqual(robot.moves()[:2], ['ALIGNFL', 'RELEASE'])  # Never refused.
+        self.assertNotIn('by hand', text)
+        self.assertEqual(robot.moves()[:2], ['ALIGNFL', 'RELEASE'])
         self.assertIn('SQ3_ElbowCrank_N on servo 11', text)
         self.assertIn('FORWARD (toward the nose) and DOWN, 53° below horizontal', text)
 

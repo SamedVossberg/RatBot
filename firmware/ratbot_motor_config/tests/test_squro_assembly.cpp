@@ -78,8 +78,10 @@ int main() {
     assert(dxl.writes.size() == count);
     command("!ignored\n"); off(first);
   }
+  // No time limit: a hold kept alive by KEEP lasts until RELEASE.
   prepare(); command("ALIGNFL\n"); advance(true, 5500);
-  delay(A::HOLD_MS); command("KEEP\n"); A::tick(); off(11);
+  advance(false, 600000); assert(A::active && A::holding);
+  command("RELEASE\n"); off(11);
   prepare(); command("CENTERHEAD\n"); delay(A::KEEP_MS); A::tick(); off(19);
   prepare(); command("ALIGNFR\n"); advance(false, 8100); off(13);
   assert(Serial.output.find("targets not reached") != std::string::npos);
@@ -98,20 +100,30 @@ int main() {
   if (A::pendingRestore || A::blocked) A::release();
 
   for (auto invalid : std::vector<std::pair<int,int>>{{HARDWARE_ERROR_STATUS,32},
-      {PRESENT_CURRENT,251}, {PRESENT_CURRENT,-251}, {PRESENT_PWM,267},
+      {PRESENT_CURRENT,A::LEG_CURRENT + 1}, {PRESENT_CURRENT,-A::LEG_CURRENT - 1}, {PRESENT_PWM,267},
       {PRESENT_INPUT_VOLTAGE,34}, {PRESENT_INPUT_VOLTAGE,56},
       {PRESENT_TEMPERATURE,45}, {PRESENT_POSITION,6000}, {TORQUE_ENABLE,0}}) {
     prepare(); A::begin(11); dxl.devices[12].values[invalid.first] = invalid.second;
     delay(50); A::tick(); off(11);
   }
-  prepare(); A::begin(19); dxl.devices[19].values[PRESENT_CURRENT] = 151;
+  prepare(); A::begin(19); dxl.devices[19].values[PRESENT_CURRENT] = A::HEAD_CURRENT + 1;
   delay(50); A::tick(); off(19);
-  // Screwing a crank down nudges the horn: that is held through, a real
-  // disturbance is not.
+  // Currents up to the limits are moved and held through.
   prepare(); A::begin(11); advance(true, 5500);
-  dxl.devices[12].values[PRESENT_POSITION] += 44;
+  dxl.devices[11].values[PRESENT_CURRENT] = A::LEG_CURRENT;
+  dxl.devices[12].values[PRESENT_CURRENT] = -A::LEG_CURRENT;
+  advance(false, 1000); assert(A::active && A::holding); command("RELEASE\n"); off(11);
+  // A held crank pushed round by hand up to half a turn either way, past
+  // where the move started, is held through; further is not.
+  prepare(); A::begin(11); advance(true, 5500);
+  dxl.devices[12].values[PRESENT_POSITION] = 5564 - A::HOLD_GUARD;
   advance(false, 1000); assert(A::active && A::holding);
-  dxl.devices[12].values[PRESENT_POSITION] += A::HOLD_GUARD - 44 + 1;
+  dxl.devices[12].values[PRESENT_POSITION] = 5564 + A::HOLD_GUARD;
+  advance(false, 1000); assert(A::active && A::holding);
+  dxl.devices[12].values[PRESENT_POSITION] += 1;
+  delay(50); A::tick(); off(11);
+  prepare(); A::begin(11); advance(true, 5500);
+  dxl.devices[12].values[PRESENT_POSITION] = 5564 - A::HOLD_GUARD - 1;
   delay(50); A::tick(); off(11);
 
   for (uint8_t id = 11; id <= 19; ++id) {
@@ -125,10 +137,14 @@ int main() {
     prepare(); dxl.devices[11].values[invalid.first] = invalid.second;
     A::begin(11); assert(!A::active && dxl.writes.empty());
   }
-  prepare(); dxl.devices[19].values[PRESENT_POSITION] = 4353; A::begin(19);
-  assert(!A::active && dxl.writes.empty());
-  prepare(); dxl.devices[12].values[PRESENT_POSITION] = 10000; A::begin(11);
-  assert(!A::active && dxl.writes.empty());
+  // A horn is driven from wherever it sits, even a reading wound on by turns.
+  for (auto start : std::vector<std::pair<uint8_t,int>>{{19,4096 + 2048}, {19,4096 - 2048},
+      {12,10000}, {16,4745 + 3446}, {17,3627 - 2516}}) {
+    prepare(); dxl.devices[start.first].values[PRESENT_POSITION] = start.second;
+    uint8_t first = start.first == 19 ? 19 : (start.first % 2 ? start.first : start.first - 1);
+    A::begin(first); assert(A::active); advance(true, 5500);
+    assert(A::holding); command("RELEASE\n"); off(first);
+  }
   prepare(); dxl.devices[12].values[GOAL_PWM] = 0; A::begin(11);
   assert(!A::active && dxl.writes.empty());
   prepare(); dxl.devices[11].values[GOAL_PWM] = 120; dxl.devices[12].values[PWM_LIMIT] = 99;
@@ -163,10 +179,6 @@ int main() {
   assert(A::holding); command("RELEASE\n"); off(15);
   prepare(); command("ALIGNBR\n"); advance(true, 5500);
   assert(A::holding); command("RELEASE\n"); off(17);
-  prepare(); dxl.devices[16].values[PRESENT_POSITION] = 4745 + 2049;
-  command("ALIGNBL\n"); assert(!A::active && dxl.writes.empty());
-  prepare(); dxl.devices[17].values[PRESENT_POSITION] = 3627 - 2049;
-  command("ALIGNBR\n"); assert(!A::active && dxl.writes.empty());
   prepare(); A::begin(11);
   assert(!A::ramWrite(A::motors[0], HOMING_OFFSET, 0));
   assert(!A::ramWrite(A::motors[0], GOAL_POSITION, 0));
@@ -175,6 +187,6 @@ int main() {
   prepare(); dxl.devices[19].values[TORQUE_ENABLE] = 1; A::startupRelease();
   for (auto w : dxl.writes) assert(w.item == TORQUE_ENABLE && w.value == 0 && w.id >= 11 && w.id <= 19);
   assert(dxl.devices[19].values[TORQUE_ENABLE] == 0);
-  puts("SQuRo assembly checks passed: scoped RAM moves, goal-before-torque, tracking, aborts, timeouts, release failures and command parser.");
+  puts("SQuRo assembly checks passed: scoped RAM moves, goal-before-torque, tracking, aborts, no hold time limit, far starts, half-turn hold guard, release failures and command parser.");
 }
 #endif

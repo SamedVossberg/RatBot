@@ -150,9 +150,9 @@ int main() {
   prepare(); assert(!A::wiggle(15)); assert(has("WIGGLE FAIL ID15"));
   assert(has("WIGGLE ID15 stopped: goal not reached in time. pos=3991 goal=4247 start=3991"));
   assert(dxl.devices[15].values[TORQUE_ENABLE] == 0 && dxl.devices[15].values[GOAL_PWM] == 885);
-  prepare(); dxl.follow = true; dxl.devices[16].values[PRESENT_CURRENT] = 251;
+  prepare(); dxl.follow = true; dxl.devices[16].values[PRESENT_CURRENT] = A::LEG_CURRENT + 1;
   assert(!A::wiggle(16)); assert(dxl.devices[16].values[TORQUE_ENABLE] == 0);
-  prepare(); dxl.follow = true; dxl.devices[19].values[PRESENT_CURRENT] = 151;
+  prepare(); dxl.follow = true; dxl.devices[19].values[PRESENT_CURRENT] = A::HEAD_CURRENT + 1;
   assert(!A::wiggle(19)); assert(dxl.devices[19].values[TORQUE_ENABLE] == 0);
   // Never on a servo that is not configured for its place, or mid-alignment.
   prepare(); dxl.devices[12].values[HOMING_OFFSET] = 0;

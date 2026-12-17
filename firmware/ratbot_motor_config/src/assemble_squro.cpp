@@ -22,7 +22,7 @@ void setup() {
   Serial.println("SCAN, POS: read-only. SETUP <11-19>: configure one servo. WIGGLE <11-19>: identify it.");
   Serial.println("CENTERHEAD: ID19 -> 4096. ALIGNFL/ALIGNFR: front elbow/shoulder -> 4695/5564.");
   Serial.println("ALIGNBL/ALIGNBR: hind elbow/shoulder -> 3627/4745.");
-  Serial.println("Send KEEP at least every 10 seconds while active. RELEASE or ! stops. Hold limit: 5 minutes.");
+  Serial.println("Send KEEP at least every 10 seconds while active. RELEASE or ! stops.");
 }
 
 void loop() {

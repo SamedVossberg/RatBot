@@ -33,8 +33,9 @@ parts go on the left, `_P` parts on the right.
 | Each leg (FL, FR, BL, BR) | Lists the parts, drives the pair to its mounting pose and holds it while you fit **the two cranks only**. It then releases the servos and lists the rest of the leg: humerus or femur, ulna, and the pushrods last. |
 | Final check | With the legs hanging, it compares every left joint with its right partner. A crank one screw hole off shows up as about 90°. |
 
-If a bare horn sits too far round for the firmware to move it, the guide shows
-which way to turn it by hand and counts down the degrees until it is in range.
+The firmware drives every horn to its pose from wherever it sits; nothing is
+turned by hand to bring it into range. A pose is held until you confirm the
+parts are on.
 
 ## The body the other way up
 
@@ -103,25 +104,27 @@ Only `KEEP`, `RELEASE` and `!` are accepted while a pose is moving or held.
 ## Limits and verification
 
 `CENTERHEAD` and `ALIGNxx` need all nine servos configured for their place,
-torque off, watchdog 0, no hardware errors, 3.5–5.5 V and below 45 °C. A move is
-refused when a bare horn starts more than 256 ticks (head), 1536 (front) or
-2048 (hind) from its target; the guide then has it turned by hand. Head Goal
+torque off, watchdog 0, no hardware errors, 3.5–5.5 V and below 45 °C. A move
+starts from any position, even a reading wound on by whole turns. Head Goal
 PWM is capped at 133 (about 15 % duty), legs at 266 (about 30 %), or any lower
 existing Goal PWM / PWM Limit. These are output caps, not current limits.
-Sampled current above ±150 mA for the head or ±250 mA for a leg servo causes
+Sampled current above ±300 mA for the head or ±500 mA for a leg servo causes
 release, as do failed telemetry reads, unexpected position, lost torque,
 temperature or voltage faults, and excess PWM. The same current limits apply
-to `WIGGLE`. These thresholds are conservative bench choices, not manufacturer
-operating limits.
+to `WIGGLE`. Bench holds and moves never logged more than 39 mA, so the current
+limits only back up the PWM caps. These thresholds are bench choices, not
+manufacturer operating limits.
 
 Targets must settle within 23 ticks (2°) for 200 ms after the move time. At
 its 15 % cap the head servo's own controller stalls about 9 ticks short
 against the neck's friction; a degree does not matter, since horns take the
-cranks and the head in 90° steps. During
-the hold, more than 128 ticks (11°) of disturbance causes release. The earlier
-32-tick guard tripped while fitting every leg, because screwing a crank down
-nudges the horn by up to about 4°. Loss of heartbeat for 10 seconds, failure to
-settle within eight seconds, or the five-minute hold limit also releases.
+cranks and the head in 90° steps. While moving, a horn must stay between its
+start and its target (±64 ticks). While holding, only its distance from the
+target counts: more than 2048 ticks (180°) either way causes release, so a
+crank can be pushed round by hand. The earlier 32- and 128-tick guards tripped
+while fitting legs, because screwing a crank down nudges the horn. A hold has
+no time limit. Loss of heartbeat for 10 seconds or failure to settle within
+eight seconds releases.
 Profiles and Goal PWM are restored only after every selected servo is
 confirmed torque-off. A failed release or restoration blocks every further
 movement, `SETUP` and `MOVEID` until `RELEASE` succeeds; an unconfirmed torque-off needs

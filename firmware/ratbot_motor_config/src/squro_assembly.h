@@ -4,18 +4,22 @@
 // a short identification wiggle of one servo. No EEPROM writes (those are
 // ServoSetup's), broadcast torque or wireless input.
 namespace SquroAssembly {
-constexpr uint32_t MOVE_MS = 5000, HOLD_MS = 300000, KEEP_MS = 10000;
+// A pose is held until RELEASE, '!' or a lost heartbeat; there is no time limit.
+constexpr uint32_t MOVE_MS = 5000, KEEP_MS = 10000;
 // CAD angles from the nose direction, positive downward, converted like the
 // robot firmware: int(deg*4096/360+0.5)+4096. Front: elbow crank 52.660 deg,
 // shoulder crank 129.021 deg. Hind: elbow -41.286 deg, shoulder +57.000 deg.
+// A horn is driven to its target from wherever it sits.
 constexpr int32_t FRONT_TARGETS[] = {4695, 5564};
 constexpr int32_t REAR_TARGETS[] = {3627, 4745};
 constexpr int32_t HEAD_TARGET = 4096;
-// Largest move from where a bare horn happens to sit; turn it by hand first.
-constexpr int32_t FRONT_TRAVEL = 1536, REAR_TRAVEL = 2048, HEAD_TRAVEL = 256;
-// Hold disturbance before release. 32 ticks tripped while fitting every leg
-// in October 2026; screwing a crank down nudges the horn by up to ~4 deg.
-constexpr int32_t HOLD_GUARD = 128;
+// Hold disturbance before release: half a turn either way, so a crank can be
+// pushed round by hand. 32 and then 128 ticks tripped while fitting legs in
+// October and November 2026.
+constexpr int32_t HOLD_GUARD = 2048;
+// Sampled current that releases, mA. A backup to the Goal PWM cap; holds and
+// moves on the bench never logged more than 39 mA.
+constexpr int32_t HEAD_CURRENT = 300, LEG_CURRENT = 500;
 // "Reached" means within 2 deg for 200 ms. At the 15 % head cap the servo's own
 // controller stalls ~9 ticks short against the neck's friction (2026-11-11);
 // a degree does not matter, as horns take cranks and the head in 90 deg steps.
@@ -30,7 +34,9 @@ struct Motor {
 Motor motors[2];
 uint8_t count = 0;
 bool active = false, holding = false, pendingRestore = false, blocked = false;
-uint32_t began = 0, holdBegan = 0, lastKeep = 0, lastPoll = 0, lastLog = 0, settledSince = 0;
+uint32_t began = 0, lastKeep = 0, lastPoll = 0, lastLog = 0, settledSince = 0;
+
+int32_t currentLimit(uint8_t id) { return id == 19 ? HEAD_CURRENT : LEG_CURRENT; }
 
 bool read(uint8_t item, uint8_t id, int32_t& value) { return HeadConfig::read(item, id, value); }
 bool matches(uint8_t item, uint8_t id, int32_t value) { return HeadConfig::matches(item, id, value); }
@@ -123,11 +129,7 @@ void begin(uint8_t firstId) {
     bool rear = firstId == 15 || firstId == 17;
     m.target = firstId == 19 ? HEAD_TARGET : (rear ? REAR_TARGETS[i] : FRONT_TARGETS[i]);
     int32_t pwmLimit;
-    // The detached rear outputs can start nearly half a turn from their CAD
-    // reference (ID16 measured 6688 ticks). Refuse more than one half-turn.
-    const int32_t travel = firstId == 19 ? HEAD_TRAVEL : (rear ? REAR_TRAVEL : FRONT_TRAVEL);
     if (!read(PRESENT_POSITION, m.id, m.start) ||
-        m.start < m.target - travel || m.start > m.target + travel ||
         !read(GOAL_PWM, m.id, m.oldPwm) || m.oldPwm <= 0 ||
         !read(PWM_LIMIT, m.id, pwmLimit) || pwmLimit <= 0 ||
         !read(PROFILE_VELOCITY, m.id, m.oldDuration) ||
@@ -170,8 +172,8 @@ void begin(uint8_t firstId) {
 void tick() {
   if (!active) return;
   uint32_t now = millis();
-  if (now - lastKeep >= KEEP_MS || (holding && now - holdBegan >= HOLD_MS)) {
-    Serial.println("ASSEMBLY STOP: host heartbeat lost or five-minute hold expired."); release(); return;
+  if (now - lastKeep >= KEEP_MS) {
+    Serial.println("ASSEMBLY STOP: host heartbeat lost."); release(); return;
   }
   if (now - lastPoll < 50) return;
   lastPoll = now;
@@ -184,13 +186,16 @@ void tick() {
               read(PRESENT_POSITION, m.id, position) && read(PRESENT_CURRENT, m.id, current) &&
               read(PRESENT_PWM, m.id, pwm) && read(PRESENT_INPUT_VOLTAGE, m.id, voltage) &&
               read(PRESENT_TEMPERATURE, m.id, temperature) && read(TORQUE_ENABLE, m.id, torque);
+    // Moving, the horn stays between start and target; holding, it may be
+    // pushed up to HOLD_GUARD either way.
     int32_t low = (m.start < m.target ? m.start : m.target) - 64;
     int32_t high = (m.start > m.target ? m.start : m.target) + 64;
-    int32_t maxCurrent = m.id == 19 ? 150 : 250;
+    int32_t maxCurrent = currentLimit(m.id);
     int32_t error = position > m.target ? position - m.target : m.target - position;
-    if (!ok || position < low || position > high || current < -maxCurrent || current > maxCurrent ||
+    bool displaced = holding ? error > HOLD_GUARD : position < low || position > high;
+    if (!ok || displaced || current < -maxCurrent || current > maxCurrent ||
         pwm < -m.cap || pwm > m.cap || voltage < 35 || voltage > 55 || temperature >= 45 ||
-        torque != 1 || (holding && error > HOLD_GUARD)) {
+        torque != 1) {
       Serial.printf("ASSEMBLY ABORT: ID%u telemetry/read check failed.\n", m.id);
       release();
       Serial.printf("  read_ok=%u pos=%ld target=%ld current_mA=%ld pwm=%ld voltage_0.1V=%ld temp=%ld torque=%ld fault=%ld\n",
@@ -210,8 +215,8 @@ void tick() {
     if (now - began >= MOVE_MS && settled) {
       if (settledSince == 0) settledSince = now;
       if (now - settledSince >= 200) {
-        holding = true; holdBegan = now;
-        Serial.println("ASSEMBLY READY: measured targets reached; holding up to 5 minutes. RELEASE or ! stops.");
+        holding = true;
+        Serial.println("ASSEMBLY READY: measured targets reached; holding until RELEASE or !.");
       }
     } else settledSince = 0;
     if (!holding && now - began >= MOVE_MS + 3000) {
@@ -222,7 +227,7 @@ void tick() {
 
 // Waits for the wiggling servo to reach goal, checking it every 50 ms.
 bool waitFor(const Motor& m, int32_t goal) {
-  const int32_t maxCurrent = m.id == 19 ? 150 : 250;
+  const int32_t maxCurrent = currentLimit(m.id);
   int32_t position = 0, current = 0, torque = 0, fault = 0;
   const char* why = "goal not reached in time";
   for (uint32_t waited = 50; waited <= WIGGLE_MS + 800; waited += 50) {

@@ -31,8 +31,6 @@ TICKS_PER_DEG = 4096 / 360
 FRONT_TARGETS = (4695, 5564)      # elbow crank, shoulder crank
 REAR_TARGETS = (3627, 4745)
 HEAD_TARGET = 4096
-FRONT_TRAVEL, REAR_TRAVEL, HEAD_TRAVEL = 1536, 2048, 256
-MARGIN = 64                       # ticks kept inside the travel limit when turning by hand
 # These mirror src/servo_setup.h: left servos and the head count normally (4),
 # right servos reversed (5); 21-29 are temporary IDs while renumbering.
 DRIVES = {11: 4, 12: 4, 13: 5, 14: 5, 15: 4, 16: 4, 17: 5, 18: 5, 19: 4}
@@ -53,28 +51,27 @@ class Place:
     name: str          # short, e.g. 'front-left, nose end'
     where: str         # how to find it on the robot
     target: int        # mounting pose, ticks
-    travel: int        # largest move the firmware makes from a bare horn
 
 
 PLACES = {p.id: p for p in (
     Place(11, 'front-left, nose end', 'front-left leg pair, the servo nearest the nose',
-          FRONT_TARGETS[0], FRONT_TRAVEL),
+          FRONT_TARGETS[0]),
     Place(12, 'front-left, middle', 'front-left leg pair, the servo nearer the middle of the body',
-          FRONT_TARGETS[1], FRONT_TRAVEL),
+          FRONT_TARGETS[1]),
     Place(13, 'front-right, nose end', 'front-right leg pair, the servo nearest the nose',
-          FRONT_TARGETS[0], FRONT_TRAVEL),
+          FRONT_TARGETS[0]),
     Place(14, 'front-right, middle', 'front-right leg pair, the servo nearer the middle of the body',
-          FRONT_TARGETS[1], FRONT_TRAVEL),
+          FRONT_TARGETS[1]),
     Place(15, 'hind-left, middle', 'hind-left leg pair, the servo nearer the middle of the body',
-          REAR_TARGETS[0], REAR_TRAVEL),
+          REAR_TARGETS[0]),
     Place(16, 'hind-left, tail end', 'hind-left leg pair, the servo nearest the tail',
-          REAR_TARGETS[1], REAR_TRAVEL),
+          REAR_TARGETS[1]),
     Place(17, 'hind-right, middle', 'hind-right leg pair, the servo nearer the middle of the body',
-          REAR_TARGETS[0], REAR_TRAVEL),
+          REAR_TARGETS[0]),
     Place(18, 'hind-right, tail end', 'hind-right leg pair, the servo nearest the tail',
-          REAR_TARGETS[1], REAR_TRAVEL),
+          REAR_TARGETS[1]),
     Place(19, 'head', 'head (in the neck clamp, cabled to the free connector of servo 11 or 13)',
-          HEAD_TARGET, HEAD_TRAVEL),
+          HEAD_TARGET),
 )}
 
 
@@ -434,45 +431,13 @@ class Guide:
                         ('.' if servo == place.id else f': it has ID {servo}.'))
             return servo
 
-    def bring_into_range(self, ids):
-        """Have bare horns turned by hand until the firmware will move them."""
-        def remaining(servo, positions):
-            place = PLACES[servo]
-            error = positions[servo] - place.target
-            return max(0, abs(error) - (place.travel - MARGIN)) / TICKS_PER_DEG, error
-
-        positions = self.positions()
-        far = [servo for servo in ids if remaining(servo, positions)[0] > 0]
-        if not far:
-            return
-        for servo in far:
-            degrees_left, error = remaining(servo, positions)
-            if servo == 19:
-                how = 'turn its bare horn by hand, either way; the number shows how far is left'
-            else:
-                how = (f'turn its bare horn by hand so the TOP of the horn moves toward the '
-                       f'{"NOSE" if error < 0 else "TAIL"}')
-            self.ui.say(f'Servo {servo} ({PLACES[servo].name}) is {degrees_left:.0f}° too far round to '
-                        f'start from: {how}.')
-
-        def check():
-            positions = self.positions()
-            left = {servo: remaining(servo, positions)[0] for servo in ids}
-            self.ui.status('   '.join(f'servo {servo}: {"OK" if d == 0 else f"{d:.0f}° to go"}'
-                                      for servo, d in left.items()))
-            return 'ok' if not any(left.values()) else None
-
-        self.ui.ask('Torque is off. This continues by itself once every horn is in range.',
-                    (), poll=check, every=0.4)
-
     def fit_under_hold(self, command, ids, instructions):
         """Hold a pose while something is fitted; returns once it is fitted and released."""
         while True:
-            self.bring_into_range(ids)
             if not self.hold(command):
                 self.ui.ask('Press Enter to try again.')
                 continue
-            self.ui.say('Holding. Now, with the servos holding (up to 5 minutes):')
+            self.ui.say('Holding. Now, with the servos holding:')
             self.ui.bullets(instructions)
 
             def watch():
@@ -483,8 +448,8 @@ class Guide:
                                  ('', 'r'), poll=watch, every=0.5)
             if answer == 'stopped':
                 self.release()           # Clears a release the firmware could not confirm.
-                self.ui.say('The servos let go before you finished (pushed too far, or the 5-minute '
-                            'limit). Loosen the screws you fitted, then drive to the pose again.')
+                self.ui.say('The servos let go before you finished (pushed more than half a turn, or '
+                            'too hard). Loosen the screws you fitted, then drive to the pose again.')
                 self.ui.ask('Press Enter when the screws are loose.')
                 continue
             if answer == 'r':
