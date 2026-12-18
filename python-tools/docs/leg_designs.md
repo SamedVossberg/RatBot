@@ -195,8 +195,8 @@ if a held joint is pushed more than 5°, which would void those bounds.
 
 Stop angles depend on the real parts, so a design must be **recorded** once:
 when the result says "not recognised", highlight the design that is fitted and
-press R, then Enter. Up to five recordings are kept per design in
-`~/.q8bot/leg_signatures.json`; a design is named only when at least four stops
+press R twice, then Enter. Each design keeps one recording in
+`~/.q8bot/leg_signatures.json`, and recording it again replaces it; a design is named only when at least four stops
 agree and none disagree. Matching is turn-independent, so a joint whose reading
 wrapped by 360° at power-up still matches. M chooses the design manually, and
 `--legs Q8` / `--legs BIOMIMETIC` skips detection altogether. The last design
@@ -415,8 +415,8 @@ if a held joint is pushed more than 5°, which would void those bounds.
 
 Stop angles depend on the real parts, so a design must be **recorded** once:
 when the result says "not recognised", highlight the design that is fitted and
-press R, then Enter. Up to five recordings are kept per design in
-`~/.q8bot/leg_signatures.json`; a design is named only when at least four stops
+press R twice, then Enter. Each design keeps one recording in
+`~/.q8bot/leg_signatures.json`, and recording it again replaces it; a design is named only when at least four stops
 agree and none disagree. Matching is turn-independent, so a joint whose reading
 wrapped by 360° at power-up still matches. M chooses the design manually, and
 `--legs Q8` / `--legs BIOMIMETIC` skips detection altogether. The last design
@@ -516,13 +516,13 @@ treated as joint angles. Host check of the probe against a simulated bus:
   feedback; the fast trot has not yet been run on the robot.
 - **Few joints meet a stop inside the safe sweep range.** The first real run
   (2026-10-12) found contacts on 5 of 16 sweeps; the rest swung freely to their
-  bound. Detection names a design from 4 agreeing contacts, so more recordings
-  are needed to show those 5 recur.
+  bound. Detection names a design from 4 agreeing contacts, so more runs are
+  needed to show those 5 recur.
 - **Detection has to be recorded on the robot** before it can name a design. Q8
   can be recorded only when Q8 legs are refitted.
 - **Stops depend on the held partner's angle.** The legs hang about the same way
-  each time the robot is lifted, so stops should recur; if they spread, the
-  tolerance widens with the spread of the recordings.
+  each time the robot is lifted, so stops should recur; a stop that lands more
+  than 8° from the recording counts as moved, so re-record if they spread.
 - **Stand-up and crouch are open-loop timed moves.** There is no ground-contact
   sensing or balance feedback, and the first trials should be supervised with a
   hand ready to catch the robot.

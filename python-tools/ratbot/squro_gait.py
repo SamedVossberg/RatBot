@@ -239,6 +239,7 @@ class TableProfile:
         self.ease_ms = ease_ms
         self.cycle_s = len(self.frames) * self.frame_ms / 1000.0
         self.speed = 1000.0 * gait['full_model']['vx']      # mm/s, open loop on the full model
+        self.turn_rate = gait['full_model'].get('wz', 0.0)  # rad/s, left positive, likewise
         self.stride = round(self.speed * self.cycle_s, 1)   # mm the body travels per cycle
         self.warnings = []                                  # filled by build_table
         self.ramp = ramp_in(self.frames, self.frame_ms) if self.frames and ramp else []
@@ -663,6 +664,21 @@ class SquroTrot:
         self.frame = (self.frame + 1) % len(frames)
         self._next = now + source.frame_ms / 1000.0
         return frames[self.frame], source.frame_ms
+
+    def motion(self):
+        """(forward m/s, turn rad/s, left positive) the body moves at while a
+        learned or turning gait plays, as it did on the full MuJoCo model,
+        grown through the gait's ramp as its swing is; None while easing,
+        standing or trotting. For the 3D view: those gaits are springy, on one
+        foot or none for part of a cycle, so the joint angles alone do not
+        tell how the body goes; a trot's feet do (robot_view.Steps)."""
+        source = self.active
+        if self.direction is None or self._easing or not isinstance(source, TableProfile) \
+                or self.clock() < self._next:
+            return None
+        s = min(1.0, self.frame / len(source.ramp)) if source.ramp else 1.0
+        share = s * s * (3.0 - 2.0 * s)                 # as ramp_in grows the swing
+        return share * source.speed / 1000.0, share * source.turn_rate
 
     def stop(self):
         """Back to the standing pose: (positions, move_ms)."""

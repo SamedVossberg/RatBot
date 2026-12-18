@@ -75,6 +75,10 @@ Reason reason = NONE;
 bool armed = true;          // a start needs a stop packet (mode 0) since the last walk ended
 bool needNeutral = true;
 uint16_t inferUs = 0, worstUs = 0, late = 0;
+// When the last start's servo setup ended. That setup (the P gain and profiles written and read back on all eight
+// servos) holds the CPU about 60 ms, above the IMU task, which reports nothing meanwhile: on the robot every start
+// then saw a 59-64 ms gap and stopped at once on IMU_STALE (2026-12-18). The IMU's age counts from here at the most.
+uint32_t setupMs = 0;
 float sentDeg[jp::JOINTS] = {0};   // the leg goals last written (wire degrees), for the GUI's 3D view
 JoystickControl ctl;
 BodyTilt tilt;
@@ -328,7 +332,8 @@ void controlTask(void*) {
     bool tell = reportReq;              // a status reply this tick
     startReq = stopReq = reportReq = false;
     portEXIT_CRITICAL(&lock);
-    const bool fresh = imuAddr && now - m.gyroMs < IMU_STALE_MS && now - m.gravMs < IMU_STALE_MS;
+    const bool fresh = imuAddr && now - max(m.gyroMs, setupMs) < IMU_STALE_MS &&
+                       now - max(m.gravMs, setupMs) < IMU_STALE_MS;
     const State before = state;
 
     if (torqueReq) {
@@ -354,6 +359,7 @@ void controlTask(void*) {
             if (!tilting && q8->pGain() != jp::P_GAIN) q8->applyGain(jp::P_GAIN);
             q8->setProfile(0);
             q8->setJoystick(true);
+            setupMs = millis();
           }
           xSemaphoreGive(bus);
         }

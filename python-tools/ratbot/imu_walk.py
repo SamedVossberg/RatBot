@@ -51,9 +51,10 @@ IMU_STALE = 3
 # Switched on, the robot stands up again before it walks on after stopping, or refusing to start, for these reasons:
 # torque is off, or the pose lost, as after a restart. After any other it tries again (after a fall, once it stands).
 NEEDS = {5: 'stand', 7: 'stand', 10: 'stand'}
-# esp_reset_reason_t (ESP-IDF 4.4): why the robot last started.
+# esp_reset_reason_t (ESP-IDF 4.4): why the robot last started. Firmware before the robot's diagnostics sends 0.
 RESETS = {0: 'unknown', 1: 'power-on', 2: 'reset pin', 3: 'software restart', 4: 'crash', 5: 'interrupt watchdog',
           6: 'task watchdog', 7: 'watchdog', 8: 'deep sleep', 9: 'brownout', 10: 'SDIO'}
+POWER_ON = 1
 BROWNOUT = 9
 # Track: the path shown behind the robot keeps a point every TRAIL_STEP m, the last TRAIL_POINTS of them. A gap between
 # replies counts for at most MAX_STEP_S.
@@ -63,10 +64,15 @@ MAX_STEP_S = 0.1
 WALKING = (2, 3)        # the reported states in which the policy moves the robot: walking, stopping
 
 
-def restart(reply):
-    """Why the robot last started, from a TAG_JOY reply."""
+def restart(reply, running=False):
+    """Why the robot last started, from a TAG_JOY reply. ``running``: it restarted while it drove the legs, so a
+    power-on restart there is its supply cutting out (the battery's protection, or a deep sag), not the switch."""
     why = RESETS.get(reply['reset_reason'], f'reset reason {reply["reset_reason"]}')
-    return why + (': the supply sagged, charge the battery' if reply['reset_reason'] == BROWNOUT else '')
+    if reply['reset_reason'] == BROWNOUT:
+        return why + ': the supply sagged, charge the battery'
+    if reply['reset_reason'] == POWER_ON and running:
+        return why + ': its supply cut out while it moved, charge the battery'
+    return why
 
 
 def wrap(angle):
@@ -75,13 +81,14 @@ def wrap(angle):
 
 
 class Track:
-    """Where 3D control has walked the robot, for the 3D view: x and y on the floor (m), the heading (rad, left
-    positive, 0 with the nose along +x) and the path behind it, from the TAG_JOY replies.
+    """Where the robot has walked, for the 3D view: x and y on the floor (m), the heading (rad, left positive, 0 with
+    the nose along +x) and the path behind it. In 3D control from the TAG_JOY replies (update), out of it from the
+    legs' own steps as the 3D view follows them (walk, robot_view.Steps).
 
-    The heading is the IMU's, carried on from where the last session left it (firmware before the 3D view's fields:
-    the turn rate command, integrated). The robot measures no speed, so the distance is its filtered speed command
-    integrated along the heading: the path shows where the robot was steered, and drifts from where it went as far as
-    it slips or falls short of the command.
+    In 3D control the heading is the IMU's, carried on from where the robot stood when the session began (firmware
+    before the 3D view's fields: the turn rate command, integrated). The robot measures no speed, so the distance is its
+    filtered speed command integrated along the heading: the path shows where the robot was steered, and drifts from
+    where it went as far as it slips or falls short of the command.
     """
 
     def __init__(self):
@@ -120,6 +127,19 @@ class Track:
         middle = (before + self.heading) / 2.0
         self.x += speed * math.cos(middle) * dt
         self.y += speed * math.sin(middle) * dt
+        self._mark()
+
+    def walk(self, forward, left, turn):
+        """The legs moved the robot outside 3D control: forward and left (m) in its heading before the move, then
+        turned by ``turn`` (rad, left positive)."""
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        self.x += c * forward - s * left
+        self.y += s * forward + c * left
+        self.heading += turn
+        self._mark()
+
+    def _mark(self):
+        """A point on the path every TRAIL_STEP."""
         last = self.trail[-1]
         if math.hypot(self.x - last[0], self.y - last[1]) >= TRAIL_STEP:
             self.trail.append((self.x, self.y))
@@ -236,10 +256,13 @@ class ImuWalk:
         self.reason = REASONS.get(reply['reason'], f'reason {reply["reason"]}')
         if self.state != 'off' or before != 'off':
             self._follow(reply, starting=before == 'off')
+        # Firmware before the robot's diagnostics sends 0 for both. Newer firmware's uptime is 0 in its first second,
+        # and that is when its first reply after a restart mid-session comes: it answers the next stick packet.
         uptime, restarted = reply.get('uptime_s', 0), False
-        if uptime:   # firmware before the robot's diagnostics sends 0
+        if reply.get('reset_reason'):
             if self._uptime is not None and uptime < self._uptime:
-                self.messages.append(('warning', f'The robot restarted {uptime} s ago ({restart(reply)}).'))
+                ago = 'just now' if uptime == 0 else f'{uptime} s ago'
+                self.messages.append(('warning', f'The robot restarted {ago} ({restart(reply, before != "off")}).'))
                 restarted = True
             self._uptime = uptime
         if self._check and not self.engaged:
@@ -249,7 +272,7 @@ class ImuWalk:
             self.messages.append(('info', f'IMU ({where}): gravity {g[0]:+.2f} {g[1]:+.2f} {g[2]:+.2f}, '
                                           f'gyro {w[0]:+.2f} {w[1]:+.2f} {w[2]:+.2f} rad/s'
                                           + ('' if reply['imu_fresh'] else ', not reporting')))
-            if uptime:
+            if reply.get('reset_reason'):
                 self.messages.append(('info', f'Robot up {uptime} s, last start: {restart(reply)}. IMU since then: '
                                               f'{reply["imu_dropouts"]} dropouts (longest '
                                               f'{reply["imu_longest_gap_ms"]} ms), reports enabled again '

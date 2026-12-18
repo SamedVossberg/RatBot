@@ -43,6 +43,7 @@ KEYBOARD_MAPPING = {
         'swap_head': pygame.K_y,
         'recover': pygame.K_x,
         'imu_walk': pygame.K_i,       # per-leg legs: 3D control, the stick walks the IMU policy (imu_walk.py)
+        'symmetry': pygame.K_o,       # per-leg legs: the symmetry calibration (symmetry_calibration.py)
     }
 }
 

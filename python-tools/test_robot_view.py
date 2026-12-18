@@ -5,6 +5,7 @@ os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
 import math
 import random
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'ratbot'))
 sys.path.insert(0, str(ROOT))
+import numpy as np
 import pygame
 import espnow
 import imu_walk as iw
@@ -82,12 +84,13 @@ class RigTests(unittest.TestCase):
     def feet(self):
         """Lowest point of each foot's contact geometry, FL FR BL BR, in m."""
         mj = self.mujoco
-        bodies = ['SQ3_UlnaFoot_N_2', 'SQ3_UlnaFoot_P_2', 'SQ4_UlnaFootHind_N_3', 'SQ4_UlnaFootHind_P_3']
+        joint = lambda prefix: mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_JOINT, f'{prefix}_BRG_F_ulna')
+        bodies = [self.model.jnt_bodyid[joint(prefix)] for prefix in rv.LEGS]
         lowest = {}
         for g in range(self.model.ngeom):
-            if self.model.geom_priority[g] != 1:              # the feet's contact geoms
+            body = self.model.geom_bodyid[g]
+            if body not in bodies or not self.model.geom_contype[g]:
                 continue
-            body = mj.mj_id2name(self.model, mj.mjtObj.mjOBJ_BODY, self.model.geom_bodyid[g])
             rotation, size = self.data.geom_xmat[g].reshape(3, 3), self.model.geom_size[g]
             kind = self.model.geom_type[g]
             if kind == mj.mjtGeom.mjGEOM_SPHERE:
@@ -135,8 +138,13 @@ class RigTests(unittest.TestCase):
     def test_standing_feet_rest_on_the_floor(self):
         self.place(sg.standing_positions(BIOMIMETIC))
         for z in self.feet():
-            self.assertAlmostEqual(z, 0.0, delta=2e-4)
-        self.assertAlmostEqual(self.data.qpos[self.rig.base + 2], sg.STAND_DEPTH / 1000, delta=1e-6)
+            self.assertAlmostEqual(z, 0.0, delta=2e-5)
+        # The socks reach a little below the gaits' foot model (squro_solver), the front ones further.
+        self.assertAlmostEqual(self.data.qpos[self.rig.base + 2], sg.STAND_DEPTH / 1000, delta=0.004)
+        height, pitch, roll, feet = self.rig.footing(sg.standing_positions(BIOMIMETIC))
+        self.assertEqual(roll, 0.0)
+        self.assertLess(abs(math.degrees(pitch)), 1.5)
+        self.assertEqual([round(foot[1], 5) for foot in feet], [0.0] * 4)
 
     def test_a_trot_frame_stands_on_one_diagonal_and_lifts_the_other(self):
         trot = sg.SquroTrot(BIOMIMETIC, profiles=[sg.FAST])
@@ -144,10 +152,10 @@ class RigTests(unittest.TestCase):
         swing_peak = (sg.FAST.swing - 1) // 2               # FL and BR highest here
         self.place(frames[swing_peak])
         fl, fr, bl, br = self.feet()
-        self.assertAlmostEqual(fr, 0.0, delta=2e-4)
-        self.assertAlmostEqual(bl, 0.0, delta=2e-4)
-        self.assertAlmostEqual(fl * 1000, sg.FAST.lift, delta=1.0)
-        self.assertAlmostEqual(br * 1000, sg.FAST.lift, delta=1.0)
+        self.assertAlmostEqual(fr, 0.0, delta=2e-5)
+        self.assertAlmostEqual(bl, 0.0, delta=2e-5)
+        self.assertAlmostEqual(fl * 1000, sg.FAST.lift, delta=3.0)
+        self.assertAlmostEqual(br * 1000, sg.FAST.lift, delta=3.0)
 
     def test_the_body_tilts_to_rest_on_its_lowest_feet(self):
         # Front legs straighter than the hind ones: the nose comes up.
@@ -166,8 +174,9 @@ class RigTests(unittest.TestCase):
 
     def test_the_imu_lean_tilts_the_body_onto_its_lowest_foot(self):
         stand = sg.standing_positions(BIOMIMETIC)
-        level = self.rig.qpos(stand, gravity=(0.0, 0.0, -1.0))
-        self.assertAlmostEqual(level[self.rig.base + 2], sg.STAND_DEPTH / 1000, delta=1e-4)
+        self.data.qpos[:] = self.rig.qpos(stand, gravity=(0.0, 0.0, -1.0))
+        self.mujoco.mj_kinematics(self.model, self.data)
+        self.assertAlmostEqual(min(self.feet()), 0.0, delta=1e-6)
         roll, pitch = math.radians(8), math.radians(-5)         # right side down, nose up
         gravity = (math.sin(pitch), -math.cos(pitch) * math.sin(roll), -math.cos(pitch) * math.cos(roll))
         for got, want in zip(rv.lean_angles(gravity), (roll, pitch)):
@@ -188,7 +197,7 @@ class RigTests(unittest.TestCase):
 
     def test_a_positive_head_angle_turns_the_nose_left(self):
         mj = self.mujoco
-        head = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, 'XL330_M077_T_11')
+        head = self.model.jnt_bodyid[mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_JOINT, rv.HEAD_JOINT)]
         self.place(sg.standing_positions(BIOMIMETIC), 0.0)
         centre = self.data.xmat[head].reshape(3, 3).copy()
         self.place(sg.standing_positions(BIOMIMETIC), 30.0)
@@ -196,6 +205,116 @@ class RigTests(unittest.TestCase):
         change = turned @ centre.T                            # in the world (= body) frame
         yaw = math.degrees(math.atan2(change[1, 0], change[0, 0]))
         self.assertAlmostEqual(yaw, 30.0, delta=0.5)
+
+
+class MoveTests(unittest.TestCase):
+    """rigid_move: the body's move that holds the points it stands on still."""
+    def test_feet_pushed_back_carry_the_body_forward(self):
+        before = np.array([[0.08, 0.04], [-0.05, -0.04]])
+        forward, left, turn = rv.rigid_move(before, before - [0.004, 0.0], np.ones(2))
+        self.assertAlmostEqual(forward, 0.004)
+        self.assertAlmostEqual(left, 0.0)
+        self.assertAlmostEqual(turn, 0.0)
+
+    def test_left_feet_pushed_back_and_right_ones_forward_turn_it_right(self):
+        before = np.array([[0.08, 0.04], [-0.05, -0.04]])          # front left, hind right
+        forward, left, turn = rv.rigid_move(before, before + [[-0.003, 0.0], [0.003, 0.0]], np.ones(2))
+        self.assertLess(turn, -0.01)
+        self.assertLess(abs(forward), 0.001)
+
+    def test_it_stays_put_with_nothing_to_stand_on_or_a_foot_that_jumps(self):
+        before = np.array([[0.08, 0.04], [-0.05, -0.04]])
+        self.assertEqual(rv.rigid_move(before, before - [0.004, 0.0], np.zeros(2)), (0.0, 0.0, 0.0))
+        self.assertEqual(rv.rigid_move(before, before - [rv.JUMP * 1.5, 0.0], np.ones(2)), (0.0, 0.0, 0.0))
+        # On a single foot it does not turn.
+        forward, left, turn = rv.rigid_move(before, before + [[0.0, 0.0], [0.003, 0.002]], np.array([0.0, 1.0]))
+        self.assertEqual(turn, 0.0)
+        self.assertAlmostEqual(forward, -0.003)
+        self.assertAlmostEqual(left, -0.002)
+
+    def test_moves_add_up(self):
+        place = rv.walked((1.0, 2.0, math.pi / 2), (0.1, 0.0, -math.pi / 2))
+        for got, want in zip(place, (1.0, 2.1, 0.0)):
+            self.assertAlmostEqual(got, want)
+        both = rv.walked((0.1, 0.0, math.pi / 2), (0.1, 0.0, 0.0))
+        for got, want in zip(both, (0.1, 0.1, math.pi / 2)):
+            self.assertAlmostEqual(got, want)
+
+
+@needs_mujoco
+class StepsTests(unittest.TestCase):
+    """Steps: the body walks over the floor as its planted feet push it."""
+    @classmethod
+    def setUpClass(cls):
+        cls.rig = rv.Rig(rv.load_model((320, 240)), BIOMIMETIC)
+
+    def walk(self, direction, seconds=3.0):
+        """Play a gait as the GUI sends it, through the servo profile, and follow its steps every STEP_S: (the body's
+        place, the time it walked after the ease, the trot)."""
+        ms = [0]
+        trot = sg.SquroTrot(BIOMIMETIC, clock=lambda: 100.0 + ms[0] / 1000.0, profiles=[sg.FAST])
+        motion, steps = rv.Motion(trot.home), rv.Steps(self.rig)
+        self.assertIsNone(steps.step(trot.home))
+        self.assertTrue(trot.start_movement(direction))
+        place, eased = (0.0, 0.0, 0.0), None
+        while ms[0] < seconds * 1000:
+            step = trot.tick()                                # every millisecond, as the GUI's frame thread
+            if step:
+                motion.go(step[0], step[1], ms[0] / 1000.0)
+                eased = eased or ms[0] / 1000.0 + trot.active.ease_ms / 1000.0
+            ms[0] += 1
+            if ms[0] % round(rv.STEP_S * 1000) == 0:
+                place = rv.walked(place, steps.step(motion.at(ms[0] / 1000.0)))
+        return place, ms[0] / 1000.0 - eased, trot
+
+    def test_standing_still_it_stays_put(self):
+        steps = rv.Steps(self.rig)
+        stand = sg.standing_positions(BIOMIMETIC)
+        self.assertIsNone(steps.step(stand))
+        for _ in range(5):
+            self.assertEqual(steps.step(stand), (0.0, 0.0, 0.0))
+
+    def test_the_fast_trot_walks_straight_ahead_at_its_speed(self):
+        (x, y, heading), seconds, _ = self.walk('f')
+        self.assertAlmostEqual(x * 1000 / seconds, sg.FAST.speed, delta=0.15 * sg.FAST.speed)
+        self.assertLess(abs(y), 0.003)
+        self.assertLess(abs(math.degrees(heading)), 1.0)
+
+    def test_the_backward_trot_walks_back(self):
+        (x, y, heading), seconds, _ = self.walk('b')
+        self.assertAlmostEqual(-x * 1000 / seconds, sg.REVERSE.speed, delta=0.15 * sg.REVERSE.speed)
+        self.assertLess(abs(math.degrees(heading)), 1.0)
+
+    def test_turning_on_the_spot_turns_it_that_way(self):
+        for direction, sign in (('l', 1.0), ('r', -1.0)):
+            with self.subTest(direction=direction):
+                (x, y, heading), seconds, trot = self.walk(direction)
+                rate = math.degrees(heading) / seconds
+                # On the full model it turns at about 50 deg/s, drifting 15 mm/s.
+                self.assertAlmostEqual(rate, sign * math.degrees(abs(trot.active.turn_rate)), delta=15.0)
+                self.assertLess(math.hypot(x, y), 0.1)
+
+    def test_springy_gaits_move_as_on_the_full_model(self):
+        clock = [10.0]
+        trot = sg.SquroTrot(BIOMIMETIC, clock=lambda: clock[0], profiles=[sg.FAST])
+        self.assertIsNone(trot.motion())
+        trot.start_movement('f')
+        trot.tick()
+        clock[0] += 1.0
+        self.assertIsNone(trot.motion())                      # a trot: its feet tell
+        trot.stop()
+        trot.start_movement('fl')
+        trot.tick()                                           # the ease to the curve's first frame
+        self.assertIsNone(trot.motion())
+        clock[0] += trot.active.ease_ms / 1000.0 + 0.1
+        trot.tick()
+        speed, rate = trot.motion()
+        self.assertAlmostEqual(speed, trot.active.speed / 1000.0)
+        self.assertAlmostEqual(rate, trot.active.turn_rate)
+        self.assertGreater(speed, 0.1)                        # forward, curving left
+        self.assertGreater(rate, 0.5)
+        trot.stop()
+        self.assertIsNone(trot.motion())
 
 
 @needs_mujoco
@@ -282,7 +401,12 @@ class ViewTests(unittest.TestCase):
             panel.draw(window, 'TROT', pose, imu_walk=walk)
             self.assertEqual(view._legs.target, sg.standing_positions(BIOMIMETIC))
             self.assertIsNone(view.body()[0])
-            self.assertAlmostEqual(view.body()[1][0], walk.track.x)
+            # Out of 3D control its steps walk it on from there, the Track along.
+            time.sleep(0.6)
+            self.wait_for_frame(view)
+            panel.draw(window, 'TROT', pose, imu_walk=walk)
+            self.assertEqual(view.body()[1], (walk.track.x, walk.track.y, walk.track.heading))
+            self.assertAlmostEqual(walk.track.x, 0.3 * 29 * 0.02, delta=0.02)
             # A double-click on the view brings the robot back to the middle of the floor.
             click = (PICTURE_SPOT, pygame.MOUSEBUTTONDOWN)
             panel.handle_mouse([pygame.event.Event(click[1], button=1, pos=click[0]) for _ in range(2)])
@@ -291,6 +415,56 @@ class ViewTests(unittest.TestCase):
         finally:
             panel.close()
             pygame.quit()
+
+
+    def test_out_of_3d_control_its_steps_walk_it_and_the_track_across_the_floor(self):
+        ms = [50000]
+        clock = lambda: ms[0] / 1000.0
+        view = rv.RobotView(BIOMIMETIC, size=(64, 48), clock=clock)
+        view.close()                                     # driven by hand here, not by its thread
+        self.assertIsNone(view.error)
+
+        class Walk:                                      # an ImuWalk, switched off
+            engaged, legs, legs_id, lean = False, None, 0, None
+            track = iw.Track()
+
+        walk = Walk()
+        trot = sg.SquroTrot(BIOMIMETIC, clock=clock, profiles=[sg.FAST])
+        view.legs(trot.home, 0)
+
+        def play(seconds, gait):
+            """The GUI's frame thread and the view's frames: a leg command when due, a frame every 30 ms."""
+            for _ in range(round(seconds * 1000)):
+                step = trot.tick()
+                if step:
+                    view.legs(*step)
+                ms[0] += 1
+                if ms[0] % 30 == 0:
+                    view.follow_trot(gait)
+                    view.follow_walk(walk)
+                    view.follow_steps()
+
+        play(0.5, trot)
+        self.assertEqual((walk.track.x, walk.track.y, walk.track.heading), (0.0, 0.0, 0.0))
+        trot.start_movement('f')
+        play(3.0, trot)
+        track = walk.track
+        self.assertAlmostEqual(track.x, 2.5 * sg.FAST.speed / 1000, delta=0.06)
+        self.assertLess(abs(track.y), 0.01)
+        self.assertGreater(len(track.trail), 20)
+        view.follow_walk(walk)
+        self.assertEqual(view.body()[1:], ((track.x, track.y, track.heading), track.trail))
+        # In 3D control the robot's replies move it, not its steps.
+        walk.engaged = True
+        where = (track.x, track.y, track.heading)
+        play(1.0, trot)
+        self.assertEqual((track.x, track.y, track.heading), where)
+        # A springy gait moves as it did on the full model: here 0.2 m/s, turning left at 1 rad/s.
+        walk.engaged = False
+        recorded = type('Trot', (), {'motion': lambda self: (0.2, 1.0)})()
+        play(1.0, recorded)
+        self.assertAlmostEqual(track.heading, where[2] + 1.0, delta=0.05)
+        self.assertAlmostEqual(math.hypot(track.x - where[0], track.y - where[1]), 0.4 * math.sin(0.5), delta=0.01)
 
 
 @needs_mujoco

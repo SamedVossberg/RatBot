@@ -19,6 +19,9 @@ import stand_up as su
 from test_leg_detection import HANGING, SQURO_WALLS, probe_values, telemetry_values
 from input_handler import InputHandler
 
+# The GUI runs with espnow.q8_espnow patched to return a FakeLink: keep the real gait clamp for it.
+REAL_LIMIT = espnow.q8_espnow.limit
+
 
 class FakeLink:
     """Stands in for q8_espnow and the controller: replies arrive as serial lines."""
@@ -29,6 +32,8 @@ class FakeLink:
         self.calls = []
         self.listeners = []
         self.torque_on = False
+        self.gait_limits = None
+        self.trim = None                 # the symmetry calibration the fake robot keeps (offsets, lows, highs)
         link = self
 
         class Port:
@@ -49,8 +54,8 @@ class FakeLink:
         self.calls.append(('telemetry',))
         self._reply(telemetry_values(self.angles + [0.0]))
 
-    def start_probe(self, excursions, pwm):
-        self.calls.append(('probe', list(excursions), pwm))
+    def start_probe(self, excursions, pwm, from_hold=False):
+        self.calls.append(('probe', list(excursions), pwm) + (('from_hold',) if from_hold else ()))
         joints = {}
         for i, excursion in enumerate(excursions):
             if not excursion:
@@ -84,6 +89,32 @@ class FakeLink:
 
     def set_turn_offsets(self, present, model):
         self.calls.append(('offsets',))
+
+    def limit(self, positions):
+        return REAL_LIMIT(self, positions)
+
+    def _trim_reply(self, status=0):
+        values = [0] * 100
+        offsets, lows, highs = self.trim or ([0.0] * 8, [-1000.0] * 8, [1000.0] * 8)
+        values[0], values[1], values[2] = espnow.TAG_TRIM, status, int(self.trim is not None)
+        values[3:27] = [round(v * 10) + 32768 for v in list(offsets) + list(lows) + list(highs)]
+        self._reply(values)
+
+    def query_trim(self):
+        self.calls.append(('query_trim',))
+        self._trim_reply()
+
+    def send_trim(self, offsets, lows, highs):
+        self.calls.append(('send_trim', list(offsets), list(lows), list(highs)))
+        if self.torque_on:
+            return self._trim_reply(1)
+        self.trim = (list(offsets), list(lows), list(highs))
+        self._trim_reply()
+
+    def clear_trim(self):
+        self.calls.append(('clear_trim',))
+        self.trim = None
+        self._trim_reply()
 
     def arm(self, positions):
         self.calls.append(('arm', list(positions)))
@@ -234,6 +265,12 @@ class StartupGuiTests(unittest.TestCase):
         self.assertIn('R again', flow.label())
         flow.handle(key(pygame.K_r), [])
         self.assertEqual(list(SignatureStore().data), ['BIOMIMETIC'])
+        # Recording the same design again replaces its recording.
+        flow.handle(key(pygame.K_r), [])
+        self.assertIn('replace', flow.label())
+        flow.handle(key(pygame.K_r), [])
+        self.assertEqual(len(SignatureStore().runs('BIOMIMETIC')), 1)
+        self.assertIn('replacing 1 earlier', log.lines[-1])
 
     def test_old_firmware_falls_back_to_a_manual_choice(self):
         link = FakeLink(HANGING, {}, silent=True)

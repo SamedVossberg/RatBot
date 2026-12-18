@@ -5,10 +5,12 @@
 #include <Wire.h>
 #include <Dynamixel2Arduino.h>
 #include <MAX17043.h>
+#include <Preferences.h>
 
 // Q8bot-specific Modules
 #include "q8Dynamixel.h"
 #include "legProbe.h"
+#include "jointTrim.h"
 #include "userParams.h"
 #include "systemParams.h"
 #include "pinMapping.h"
@@ -27,7 +29,7 @@ macStorage storage;
 // FreeRTOS Handles
 QueueHandle_t rxQueue = NULL;
 QueueHandle_t probeQueue = NULL;
-struct ProbeRequest { float excursion[8]; int32_t pwm; bool head; };
+struct ProbeRequest { float excursion[8]; int32_t pwm; bool head; bool fromHold; };
 QueueHandle_t debugQueue = NULL;
 EventGroupHandle_t eventGroup = NULL;
 // The servo bus: 3D control's 5 ms goal writes (control3d.cpp) and the packets
@@ -41,6 +43,13 @@ struct BusLock {
 // Robot State
 volatile RobotState robotState = STATE_UNPAIRED;
 
+// Symmetry calibration (jointTrim.h): kept in NVS next to the peer MAC.
+JointTrim::Staging trimStaging;
+struct StoredTrim { uint32_t version; JointTrim::Trim trim; };
+constexpr uint32_t TRIM_VERSION = 1;
+const char* TRIM_NAMESPACE = "q8bot";
+const char* TRIM_KEY = "jointTrim";
+
 
 // ============================================================================
 // Helper Functions
@@ -53,6 +62,65 @@ void queuePrint(SerialMsgType type, const char* format, ...) {
   vsnprintf(msg.text, sizeof(msg.text), format, args);
   va_end(args);
   xQueueSend(debugQueue, &msg, 0);  // Non-blocking
+}
+
+// The calibration in use: on every goal (q8) and off every reported position (prober).
+void useTrim(const JointTrim::Trim& trim) {
+  q8.setTrim(trim);
+  int32_t ticks[JointTrim::JOINTS];
+  for (uint8_t j = 0; j < JointTrim::JOINTS; ++j) ticks[j] = trim.offsetTicks(j);
+  prober.setOffsets(ticks);
+}
+
+void loadTrim() {
+  Preferences prefs;
+  StoredTrim stored;
+  JointTrim::Trim trim;
+  prefs.begin(TRIM_NAMESPACE, true);
+  bool found = prefs.getBytesLength(TRIM_KEY) == sizeof(stored) &&
+               prefs.getBytes(TRIM_KEY, &stored, sizeof(stored)) == sizeof(stored);
+  prefs.end();
+  if (found && stored.version == TRIM_VERSION && stored.trim.valid()) trim = stored.trim;
+  useTrim(trim);
+  Serial.println(trim.calibrated() ? "[TRIM] Symmetry calibration loaded" : "[TRIM] No symmetry calibration");
+}
+
+bool saveTrim(const JointTrim::Trim& trim) {
+  Preferences prefs;
+  StoredTrim stored = {TRIM_VERSION, trim};
+  if (!prefs.begin(TRIM_NAMESPACE, false)) return false;
+  bool ok = true;
+  if (trim.calibrated()) ok = prefs.putBytes(TRIM_KEY, &stored, sizeof(stored)) == sizeof(stored);
+  else prefs.remove(TRIM_KEY);          // false when there was none, which is fine
+  prefs.end();
+  return ok;
+}
+
+// Special command 15. A new calibration arrives as three staged parts and a commit; it, and a clear, take effect only
+// with the legs released, since a held leg would jump by its new offset. Every kind but staging gets a reply.
+uint16_t trimCommand(uint8_t kind, const float values[JointTrim::JOINTS], bool& replies) {
+  replies = kind > JointTrim::STAGE_HIGH;
+  if (kind <= JointTrim::STAGE_HIGH) {
+    trimStaging.stage(kind, values);
+    return JointTrim::OK;
+  }
+  if (kind == JointTrim::QUERY) return JointTrim::OK;
+  if (kind != JointTrim::COMMIT && kind != JointTrim::CLEAR) {
+    replies = false;
+    return JointTrim::OK;
+  }
+  if (q8.torqueRequested() || q8.joystick()) return JointTrim::REFUSED_TORQUE;
+  JointTrim::Trim trim;
+  if (kind == JointTrim::COMMIT) {
+    if (!trimStaging.complete()) return JointTrim::INCOMPLETE;
+    trim = trimStaging.next;
+    trimStaging.reset();
+    if (!trim.valid()) return JointTrim::INVALID;
+  }
+  if (!saveTrim(trim)) return JointTrim::SAVE_FAILED;
+  useTrim(trim);
+  queuePrint(MSG_INFO, trim.calibrated() ? "[TRIM] Symmetry calibration saved\n" : "[TRIM] Symmetry calibration cleared\n");
+  return JointTrim::OK;
 }
 
 bool addPeer(const uint8_t* mac) {
@@ -274,6 +342,7 @@ void espnowRxTask(void* parameter) {
               memcpy(request.excursion, q8.probeExcursion(), sizeof(request.excursion));
               request.pwm = q8.probePwm();
               request.head = result == 11;
+              request.fromHold = result == 7 && q8.probeFromHold();
               bool queued = false;
               if (!prober.busy) {
                 // Lock before queueing, so no packet can reach the bus first.
@@ -294,6 +363,17 @@ void espnowRxTask(void* parameter) {
             case 8: {
               prober.requestAbort();
               queuePrint(MSG_INFO, "[PROBE] Abort requested\n");
+              break;
+            }
+
+            case 15: {
+              // Symmetry calibration (jointTrim.h). Reply: JointTrim::reply, the calibration now in use.
+              bool replies = false;
+              uint16_t status = trimCommand(q8.trimKind(), q8.trimValues(), replies);
+              if (replies) {
+                JointTrim::reply(q8.trim(), status, myMsg.data);
+                esp_now_send(clientMac, (uint8_t*)&myMsg, sizeof(myMsg));
+              }
               break;
             }
 
@@ -368,7 +448,7 @@ void probeTask(void* parameter) {
       reply.id = 0;
       uint16_t status = request.head
           ? prober.runHead(request.excursion[0], request.pwm, reply.data)
-          : prober.run(request.excursion, request.pwm, reply.data);
+          : prober.run(request.excursion, request.pwm, reply.data, request.fromHold);
       prober.busy = false;
       q8.lockMotion(false);
       esp_now_send(clientMac, (uint8_t*)&reply, sizeof(reply));
@@ -686,6 +766,7 @@ void setup() {
 
   // Initialize Dynamixel object
   q8.begin();
+  loadTrim();
 
   // 3D control: the BNO085 on the STEMMA QT port (same I2C bus as the fuel gauge)
   control3d::begin(q8, busMutex, sendReply);

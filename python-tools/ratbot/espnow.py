@@ -8,6 +8,8 @@ then sends commands wirelessly to the robot via ESPNow.
 
 import serial
 
+import joint_trim
+
 DEFAULT_JOINTLIST = [i + 11 for i in range(8)]
 
 # Robot replies arrive from the controller as one line of 100 numbers. These
@@ -18,7 +20,8 @@ TAG_PROBE = 61002
 TAG_CAP = 61003
 TAG_GAIN = 61004
 TAG_JOY = 61005          # 3D control's status (firmware/ratbot_robot/include/control3d.h)
-TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP, TAG_GAIN, TAG_JOY)
+TAG_TRIM = 61006         # the symmetry calibration in use (firmware/ratbot_robot/include/jointTrim.h)
+TAGS = (TAG_TELEMETRY, TAG_PROBE, TAG_CAP, TAG_GAIN, TAG_JOY, TAG_TRIM)
 
 # Probe outcomes, matching firmware/ratbot_robot/include/legProbe.h.
 REASONS = {0: 'none', 1: 'contact', 2: 'overcurrent', 3: 'bound', 4: 'held'}
@@ -29,7 +32,15 @@ STATUSES = {
     7: 'a servo stopped answering', 8: 'a held joint was pushed out of place',
     9: 'aborted', 10: 'sweep timed out',
     11: 'torque-off could not be confirmed on every servo',
+    12: 'a leg is released; a sweep from the held pose needs every leg holding',
 }
+# Symmetry calibration replies (jointTrim.h JointTrim::Status).
+TRIM_STATUSES = {
+    0: 'ok', 1: 'refused: a leg holds torque', 2: 'refused: values out of range',
+    3: 'the robot could not store it', 4: 'refused: a part of it did not arrive',
+}
+TRIM_KINDS = {'offsets': 0, 'low': 1, 'high': 2, 'commit': 3, 'query': 4, 'clear': 5}
+TRIM_NO_LIMIT = 1000.0
 
 # The controller forwards a command as one ESP-NOW packet of at most 99
 # characters (ratbot_controller CharMessage.data). A longer command is split in
@@ -67,6 +78,8 @@ def decode_reply(values):
                 'fault': bool(flags & 4), 'ticks': position - 32768,
                 'deg': ticks_to_deg(position - 32768), 'current': current - 32768,
                 'error': error,
+                # Input voltage (V); None from firmware before it, or when unread.
+                'volts': values[38 + i] / 10.0 if len(values) > 38 + i and values[38 + i] else None,
             }
         return {'kind': 'telemetry', 'servos': servos}
     if values[0] == TAG_PROBE:
@@ -85,6 +98,15 @@ def decode_reply(values):
                 'status_text': STATUSES.get(values[1], 'unknown status'), 'joints': joints}
     if values[0] == TAG_GAIN:
         return {'kind': 'gain', 'gain': values[1], 'confirmed': values[2]}
+    if values[0] == TAG_TRIM:
+        def deg(v):
+            return (v - 32768) / 10.0
+
+        def end(v):
+            return None if abs(deg(v)) >= TRIM_NO_LIMIT - 0.5 else deg(v)
+        return {'kind': 'trim', 'status': values[1], 'status_text': TRIM_STATUSES.get(values[1], 'unknown status'),
+                'calibrated': bool(values[2]), 'offsets': [deg(v) for v in values[3:11]],
+                'low': [end(v) for v in values[11:19]], 'high': [end(v) for v in values[19:27]]}
     if values[0] == TAG_JOY:
         signed = [v - 32768 for v in values[4:12]]
         return {'kind': 'imu_walk', 'state': values[1], 'reason': values[2],
@@ -131,6 +153,9 @@ class q8_espnow:
         # Whole turns added to each joint's command, so commands land on the
         # turn the servo's reading is on (see set_turn_offsets).
         self.turn_offsets = [0] * 8
+        # The symmetry calibration's gait range per joint, (low, high) model angles with None for an open end, once
+        # the robot has said it keeps one (query_trim); limit() clamps gait frames to it.
+        self.gait_limits = None
         # Called with (model angles, move ms) for every leg command sent.
         self.listeners = []
 
@@ -176,15 +201,49 @@ class q8_espnow:
         self.serialHandler.write(f"0,0,0,0,0,0,0,0,6,0,{int(self.torque_on)};".encode())
         return True
 
-    def start_probe(self, excursions, pwm):
+    def start_probe(self, excursions, pwm, from_hold=False):
         """Sweep joints by signed bounds in degrees, 0 = not swept (reply TAG_PROBE).
 
         Torque must be off. The robot holds each swept joint's partner, stops
         at contact or at the bound, returns the joints and releases them.
+        from_hold: every leg holds torque instead, at the pose to sweep from;
+        after a clean sweep and return the legs keep holding it (firmware from
+        the symmetry calibration on).
         """
         fields = ",".join(f"{float(e):.1f}" for e in excursions)
-        self.serialHandler.write(f"{fields},7,{int(pwm)},0;".encode())
+        self.serialHandler.write(f"{fields},7,{int(pwm)},{int(bool(from_hold))};".encode())
         return True
+
+    def _trim_packet(self, values, kind):
+        fields = ",".join(f"{float(v):.2f}" for v in values)
+        return f"{fields},15,{TRIM_KINDS[kind]},{int(self.torque_on)};"
+
+    def send_trim(self, offsets, lows, highs):
+        """Store a symmetry calibration on the robot (reply TAG_TRIM, the calibration now in use).
+
+        Offsets, lows and highs in degrees, eight each, open range ends as +-TRIM_NO_LIMIT. The robot takes it only
+        with the legs released and only when all three parts arrived; it keeps it across restarts.
+        """
+        for values, kind in ((offsets, 'offsets'), (lows, 'low'), (highs, 'high')):
+            self.serialHandler.write(self._trim_packet(values, kind).encode())
+        self.serialHandler.write(self._trim_packet([0] * 8, 'commit').encode())
+        return True
+
+    def query_trim(self):
+        """Ask for the symmetry calibration in use (reply TAG_TRIM; none from firmware before it)."""
+        self.serialHandler.write(self._trim_packet([0] * 8, 'query').encode())
+        return True
+
+    def clear_trim(self):
+        """Forget the symmetry calibration (reply TAG_TRIM). Legs released only."""
+        self.serialHandler.write(self._trim_packet([0] * 8, 'clear').encode())
+        return True
+
+    def limit(self, positions):
+        """Gait frame positions (model angles, FL FR BL BR) clamped to the symmetry calibration's gait range."""
+        if not self.gait_limits:
+            return list(positions)
+        return [joint_trim.clamp(p, low, high) for p, (low, high) in zip(positions, self.gait_limits)]
 
     def start_head_probe(self, bound, pwm):
         """Sweep the head (ID 19) by a signed bound in degrees (reply TAG_PROBE, slot 8)."""

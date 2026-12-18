@@ -26,9 +26,9 @@ def link():
     return robot
 
 
-def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=0, reset=1, imu=(0, 0, 0, 0, 0),
+def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=None, reset=1, imu=(0, 0, 0, 0, 0),
            command=(0.3, -0.5), legs=None, heading=0.0, robot_ms=0, hold=None):
-    """A TAG_JOY reply line as the controller dongle prints it. uptime 0: firmware before the robot's diagnostics;
+    """A TAG_JOY reply line as the controller dongle prints it. uptime None: firmware before the robot's diagnostics;
     legs None: firmware before the 3D view's fields (legs in wire degrees, heading in rad)."""
     d = [0] * 100
     d[0], d[1], d[2], d[3] = espnow.TAG_JOY, state, reason, 3
@@ -37,7 +37,7 @@ def status(state, reason=0, gravity=(0.0, 0.0, -1.0), tilt=(0.0, 0.0), uptime=0,
     d[10:12] = [32768 + round(c * 1000) for c in command]
     d[12:19] = [420, 1800, 2, 17, 4, 1, 0x4A]
     d[20:26] = [32768 + round(v * 100) for v in (*tilt, -0.5, 1.25, 0.75, -0.25)]
-    if uptime:
+    if uptime is not None:
         d[26:33] = [reset, uptime, *imu]
     if legs is not None:
         d[33] = 1
@@ -151,6 +151,23 @@ class SessionTests(unittest.TestCase):
         self.walk.feed(status(0, uptime=12, reset=iw.BROWNOUT))
         self.assertEqual(self.walk.messages[-1],
                          ('warning', 'The robot restarted 12 s ago (brownout: the supply sagged, charge the battery).'))
+
+    def test_a_restart_mid_walk_is_reported_from_its_first_second(self):
+        # 2026-12-15: the supply cut out going from a lean to walking. The robot answered the next stick packet in its
+        # first second (uptime 0) with torque off; the log said only "torque is off" and hid the restart.
+        self.walk.switch_on()
+        self.walk.feed(status(2, uptime=109))
+        self.walk.feed(status(0, reason=10, uptime=0, reset=iw.POWER_ON))
+        self.assertEqual(self.walk.messages[-2:], [
+            ('warning', 'The robot restarted just now (power-on: its supply cut out while it moved, charge the '
+                        'battery).'),
+            ('warning', '3D control stays on: standing the robot up again, it restarted.')])
+        self.assertEqual(self.walk.resume(standing=True, busy=False), 'stand')
+
+    def test_a_power_on_between_sessions_is_the_switch(self):
+        self.walk.feed(status(0, uptime=600))
+        self.walk.feed(status(0, uptime=109, reset=iw.POWER_ON))
+        self.assertEqual(self.walk.messages[-1], ('warning', 'The robot restarted 109 s ago (power-on).'))
 
     def test_old_firmware_reports_no_restart(self):
         self.walk.feed(status(0, uptime=600))
@@ -401,6 +418,30 @@ class ViewTests(unittest.TestCase):
         self.walk.feed(status(2, command=(0.5, 0.0), legs=STAND, robot_ms=1000))
         self.walk.feed(status(2, command=(0.5, 0.0), legs=STAND, robot_ms=3000))
         self.assertAlmostEqual(self.walk.track.x, 0.5 * iw.MAX_STEP_S)
+
+    def test_the_legs_own_steps_walk_the_track_on_from_where_3d_control_left_it(self):
+        track = self.walk.track
+        self.walk.start()
+        last = self.walk_for(0.5, (0.2, 0.0), turn=math.pi, heading=0.0)   # a quarter turn left
+        x, y, heading, points = track.x, track.y, track.heading, len(track.trail)
+        self.walk.stop()
+        self.walk.feed(status(0, reason=1, legs=STAND, heading=last))
+        # Out of 3D control (robot_view.Steps): 5 cm ahead, 1 cm to the left, a quarter turn right.
+        for _ in range(50):
+            track.walk(0.001, 0.0002, -math.pi / 100)
+        self.assertAlmostEqual(track.heading, heading - math.pi / 2)
+        self.assertLess(track.y - y, 0.051)                                 # nose along +y, then curving right
+        self.assertGreater(track.y - y, 0.02)
+        self.assertGreater(track.x - x, 0.02)
+        self.assertGreater(len(track.trail), points + 3)
+        for (x0, y0), (x1, y1) in zip(track.trail, track.trail[1:]):
+            self.assertGreaterEqual(math.hypot(x1 - x0, y1 - y0), iw.TRAIL_STEP)
+        # 3D control carries on from there.
+        where = (track.x, track.y, track.heading)
+        self.walk.start()
+        self.walk_for(0.2, (0.0, 0.0), heading=2.0)
+        self.assertEqual((track.x, track.y), where[:2])
+        self.assertAlmostEqual(track.heading, where[2], delta=1e-6)
 
     def test_without_the_pose_fields_the_track_turns_at_the_commanded_rate(self):
         self.walk.start()

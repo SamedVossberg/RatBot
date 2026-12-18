@@ -38,7 +38,8 @@ implemented; the preview's body angle is illustrative.
 On startup the GUI detects which legs are fitted before anything moves: lift
 the robot so the legs hang free and press Enter. Each joint is swept gently to
 its stop and back, and the stops are matched against recordings; the first time,
-pick the fitted design and press R to record it. `--legs Q8` or
+pick the fitted design and press R twice to record it (this replaces any
+earlier recording of that design). `--legs Q8` or
 `--legs BIOMIMETIC` skips detection. Biomimetic legs start released: set the
 robot on its feet and press **T** to stand up, **T** again to crouch. See
 [Leg designs](docs/leg_designs.md) for how the sweeps are kept safe.
@@ -584,28 +585,44 @@ checks the GUI side: the packets, the replies and the start and stop paths.
 ### 3D model view (biomimetic legs)
 
 With biomimetic legs fitted, the picture is the robot's MuJoCo model, the one
-the simulation and the learned gaits use, built from the Fusion document
-(`ratbot/model/`). It shows the pose last sent to the robot: standing up,
-walking, turning, lying down and the head. Each command reaches its target
-over its move time, as the servos do. While the legs are released it shows the
-angles read back from the servos, once there is a reading. The body rests on
-its lowest front and hind feet; nothing is simulated, so the robot walks on
-the spot. Drag the picture to turn the view, scroll to zoom, double-click to
-reset.
+the simulation and the reinforcement learning use, built from the Fusion
+document `Q8bot_rev2_5_SQuRo_Leg_silicone`: silicone socks on the feet, the
+silicone tail, the BNO085 IMU (`ratbot/model/`; `gait_sim.py` still runs on
+the resin-feet model the gait tables were made on, `ratbot/model_resin/`). It
+shows the pose last sent to the robot: standing up, walking, turning, lying
+down and the head. Each command reaches its target over its move time, as the
+servos do. While the legs are released it shows the angles read back from the
+servos, once there is a reading. Drag the picture to turn the view, scroll to
+zoom, double-click to reset.
+
+The body rests on its lowest front and hind feet, measured on the model's own
+contact geometry (the socks reach 2 to 4 mm below the gaits' foot model, so
+standing it sits that much higher and 0.7° nose up). Nothing is simulated, but
+the robot walks over the floor as its gaits move it, leaving its path behind
+as a blue line; the camera and the floor go along. A trot, and any other leg
+motion, moves the body by its feet: a foot on the floor does not slip, so as
+the legs push it back the body goes forward, and it turns as they push
+unevenly (the turn with the least sideways sliding). The learned and turning
+gaits are springy, on one foot or none for part of a cycle, so their joint
+angles alone do not tell where the body goes: while one plays, the body moves
+at the speed and turn rate it had on the full model (recorded in its table),
+growing through the gait's ramp. On the model the trots then go about as fast
+as their stride says (fast trot 155 mm/s, 145 by stride and stance time); on
+the robot, as on the full model, they slip and go slower.
 
 In 3D control (**I**) and while the right stick tilts the body, the robot
 drives the legs itself, so the view follows its status replies instead,
 which come every 20 ms while it runs: the leg goals it last wrote, the
 gravity its IMU reads and its heading. The body leans as the IMU reads and
-rests on its lowest foot, turns with the robot and walks off across the floor,
-leaving its path behind as a blue line; the camera and the floor go along.
+rests on its lowest foot, turns with the robot and walks off across the floor
+from wherever the GUI's gaits left it.
 The bottom left of the view says how far it has gone, forward and left of
 where it started, and its heading. The robot measures no speed, so the
 distance is its filtered speed command integrated along the IMU heading: the
 path shows where the robot was steered and drifts from where it went as far as
 it slips or falls short. Once 3D control stops, the legs follow the GUI's
-commands again and the body rests on its feet where the robot got to.
-Double-click brings it back to the middle of the floor. Firmware from before
+commands again and the body walks on with its steps from where the robot got
+to. Double-click brings it back to the middle of the floor. Firmware from before
 these replies (`firmware/ratbot_robot`, flash it again) sends no legs or
 heading: the view then keeps the standing legs and turns at the commanded
 rate, and the log says so when 3D control starts.
@@ -623,6 +640,28 @@ to the design's mounting pose and holds it there while the linkages are fitted.
 Support the robot first: the feet leave the ground and torque is held until you
 press Enter or Esc. See [Leg designs and attachment calibration](docs/leg_designs.md)
 for the geometry, the mounting poses and the head-servo wiring.
+
+Press **O** (biomimetic legs) for the **symmetry calibration**, for a robot that
+stands and walks crooked because its legs are a little bent. Lift the robot so
+the legs hang free and press Enter: the legs are released, driven to the
+standing pose at low output, and every joint is swept from there to its stops,
+with its partner held at the standing angle on both sides. For each front and
+hind joint pair, the more restrictive stop (the one nearer the standing pose)
+lines the pair up: the side that stops sooner keeps its zero, the other side's
+moves by the difference. Both sides then get one range, the tighter stop each
+way less 2°. The legs are released and the log shows the result per pair;
+Enter stores it on the robot, Esc discards it. Backspace, before starting,
+clears the stored calibration.
+
+The robot keeps the calibration across restarts and reflashing
+(`firmware/ratbot_robot/include/jointTrim.h`, special command 15). It adds the
+offsets to every leg goal and takes them off every position it reports, so the
+GUI, the tables and 3D control all work in the same model angles. Only gait
+motion is clamped to the range: the GUI's trots and learned gaits, and 3D
+control and body tilt on the robot. Sitting, rearing, standing up and the
+jumps are not, since the range was measured only around the standing pose.
+Re-run it after refitting a leg; the assembly firmware neither uses nor
+clears it.
 
 Where the 3D view is not shown (Q8 legs, or no MuJoCo), the GUI shows
 pictures: one for all eight gaits, sitting and rearing, **for each leg

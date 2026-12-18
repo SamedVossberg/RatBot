@@ -86,6 +86,45 @@ class PlanTests(unittest.TestCase):
         self.assertIsNone(waypoints)
         self.assertIn('FL is folded the other way', error)
 
+    def test_a_leg_folded_a_little_past_flat_unfolds_first(self):
+        # As read on the robot (2026-12-18): FR folded 3.5 deg past flat, the others resting.
+        start = [-4.1, 136.7, -15.3, 141.9, -28.4, 15.9, -29.9, 22.4]
+        _, error = su.plan_motion(BIOMIMETIC, start, su.STAND_DEPTH, STAND)
+        self.assertIn('FR is folded the other way', error)
+        unfold, unfolded, error = su.plan_unfold(BIOMIMETIC, start)
+        self.assertIsNone(error)
+        self.assertTrue(unfold)
+        # Only FR's elbow crank turns, at most a step's worth per waypoint, clear of the change points.
+        previous = start
+        for positions in unfold:
+            for i, (a, b) in enumerate(zip(previous, positions)):
+                self.assertLessEqual(abs(b - a), su.MAX_STEP_DEG)
+                if i != 2:
+                    self.assertEqual(a, b)
+            for leg, solver in enumerate(BIOMIMETIC.leg_solvers()):
+                self.assertFalse(near_change_point(solver, *positions[leg * 2: leg * 2 + 2]))
+            previous = positions
+        self.assertEqual(unfold[-1], unfolded)
+        solver = BIOMIMETIC.leg_solvers()[1]
+        self.assertAlmostEqual(abs(su._fold(solver, *unfolded[2:4])), 180.0 - su.UNFOLD_MARGIN, delta=1e-6)
+        waypoints, error = su.plan_motion(BIOMIMETIC, unfolded, su.STAND_DEPTH, STAND)
+        self.assertIsNone(error)
+
+    def test_legs_on_their_branch_do_not_unfold(self):
+        for start in (RESTING, sg.standing_positions(BIOMIMETIC)):
+            unfold, unfolded, error = su.plan_unfold(BIOMIMETIC, start)
+            self.assertEqual((unfold, unfolded, error), ([], list(start), None))
+
+    def test_a_leg_stretched_past_straight_is_refused(self):
+        # Past straight both legs sit on a knee change point: nothing to unfold to.
+        for leg in range(4):
+            start = list(RESTING)
+            solver = BIOMIMETIC.leg_solvers()[leg]
+            start[leg * 2] = start[leg * 2 + 1] - solver.foot_offset + 5.0 * solver.branch
+            unfold, _, error = su.plan_unfold(BIOMIMETIC, start)
+            self.assertIsNone(unfold)
+            self.assertIn(f'{("FL", "FR", "BL", "BR")[leg]} ', error)
+
     def test_wrapped_readings_are_brought_back_to_the_model(self):
         present = list(RESTING)
         present[5] += 360.0                                   # ID16 read past its edge
@@ -293,6 +332,17 @@ class SequenceTests(unittest.TestCase):
         self.drive(sequence, robot, clock)
         self.assertEqual(sequence.diagnosis.category, 'pose')
         self.assertIn('FL is folded the other way', sequence.diagnosis.detail)
+
+    def test_a_leg_folded_past_flat_stands_up_by_itself(self):
+        clock = [0.0]
+        robot = FakeRobot([-4.1, 136.7, -15.3, 141.9, -28.4, 15.9, -29.9, 22.4])
+        sequence = su.StandUp(BIOMIMETIC, robot, clock=lambda: clock[0])
+        sequence.toggle()
+        self.drive(sequence, robot, clock)
+        self.assertEqual(sequence.stage, 'standing')
+        self.assertGreater(robot.moves[0][0][2], -15.3)     # FR's elbow crank unfolds first
+        for got, want in zip(robot.angles, sg.standing_positions(BIOMIMETIC)):
+            self.assertAlmostEqual(got, want, delta=0.05)
 
     def test_silence_fails_cleanly(self):
         clock = [0.0]

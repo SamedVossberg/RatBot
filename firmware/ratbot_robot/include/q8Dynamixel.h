@@ -8,6 +8,7 @@
 
 #include <Arduino.h>
 #include <Dynamixel2Arduino.h>
+#include "jointTrim.h"
 
 using namespace ControlTableItem;
 
@@ -36,9 +37,15 @@ class q8Dynamixel
     void moveSingle(int32_t val);
     void bulkWrite(int32_t values[8]);
     // 3D control (control3d.cpp): goals in wire degrees, and the goals last written, in wire degrees. False before
-    // the first goal and after torque off, when the legs are wherever they fell.
+    // the first goal and after torque off, when the legs are wherever they fell. The goals are clamped to the
+    // symmetry calibration's gait range (jointTrim.h); lastGoalDeg gives them back clamped.
     void writeDegrees(const float deg[8]);
     bool lastGoalDeg(float deg[8]) const;
+    // Symmetry calibration (jointTrim.h): its offsets go on every leg goal written from then on and come off the
+    // positions syncRead reports. Set only with torque off: a held leg would jump by its offset.
+    void setTrim(const JointTrim::Trim& trim);
+    const JointTrim::Trim& trim() const { return _trim; }
+    bool torqueRequested() const { return _torqueFlag; }
     uint16_t* syncRead();
     void jump();
     uint8_t reportFaults();
@@ -62,6 +69,11 @@ class q8Dynamixel
     uint16_t pGain() const { return _pGain; }
     float headDeg() const { return _headDeg; }
     uint32_t headMs() const { return _headMs; }
+    // Command 7's 11th field: 1 starts the leg probe from the pose the legs hold (legProbe.h).
+    bool probeFromHold() const { return _probeFromHold; }
+    // Command 15's eight values and what they are (JointTrim::Kind).
+    const float* trimValues() const { return _trimValues; }
+    uint8_t trimKind() const { return _trimKind; }
 
   private:
     Dynamixel2Arduino& _dxl; // Member variable to store the object of Dynamixel2Arduino
@@ -103,7 +115,12 @@ class q8Dynamixel
     uint16_t _pGain = P_GAIN_DEFAULT;
     float _headDeg = 0;
     uint32_t _headMs = 0;
+    bool _probeFromHold = false;
+    float _trimValues[8] = {0};
+    uint8_t _trimKind = 0;
+    JointTrim::Trim _trim;
     int32_t _deg2Dxl(float deg);
+    int32_t _jointToDxl(int joint, float model);   // a leg goal in model degrees, offset applied
     float _dxl2Deg(int32_t dxlRaw);
     void expandArrays();
     const float _idlePos[2]   = {30, 150};

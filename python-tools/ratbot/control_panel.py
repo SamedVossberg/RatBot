@@ -193,6 +193,7 @@ class ControlPanel:
                        ('switch_gait', 'Trots / learned gaits'),
                        ('centre_head', 'Centre head'),
                        ('swap_head', 'Swap head left/right'), ('change_legs', 'Change legs'),
+                       ('symmetry', 'Symmetry calibration'),
                        ('battery', 'Battery level'), ('exit', 'Exit / release torque')]
         else:
             rows = [(keys(('forward', 'left', 'backward', 'right')), 'Move / turn', STICK_ANY),
@@ -320,6 +321,8 @@ class ControlPanel:
         view = self._model_view(design)
         if view is not None and head is not None:
             view.follow_head(head)
+        if view is not None:
+            view.follow_trot(self._trot)
         if view is not None and self._imu_walk is not None:
             view.follow_walk(self._imu_walk)
         frame = view.surface() if view is not None else None
@@ -434,7 +437,8 @@ class ControlPanel:
         self._text(window, subtitle, 23, eth.TEXT_SECONDARY, (x + 28, y + 95))
         track = walk.track if walk is not None else None
         if track is not None and (walk.engaged or len(track.trail) > 1 or track.heading):
-            # Where 3D control has walked it: forward and left of where it started, and its heading.
+            # Where it has walked, by 3D control or by the GUI's gaits: forward and left of where it started, and
+            # its heading.
             self._text(window, f'{track.x:+.2f} m forward   {track.y:+.2f} m left   heading '
                                f'{math.degrees(track.heading):+.0f}\N{DEGREE SIGN}',
                        20, eth.TEXT_SECONDARY, (x + 28, y + PICTURE.height - 56))

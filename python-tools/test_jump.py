@@ -200,7 +200,7 @@ class GuiTests(unittest.TestCase):
 class FullModelTests(unittest.TestCase):
     def test_both_jumps_fly_land_on_the_feet_and_stand_again(self):
         import mujoco
-        from gait_sim import GaitSim
+        from gait_sim import GaitSim, is_foot
 
         class Robot(SimRobot):
             """The model's leg servos take the P gain the GUI asks for."""
@@ -236,7 +236,7 @@ class FullModelTests(unittest.TestCase):
                             contacts = [c.geom1 if c.geom2 == floor else c.geom2 for c in d.contact[:d.ncon]
                                         if floor in (c.geom1, c.geom2)]
                             air += m.opt.timestep * (not contacts)
-                            touched.update(g for g in contacts if m.geom_priority[g] != 1
+                            touched.update(g for g in contacts if not is_foot(m, g)
                                            and 'tail' not in (m.geom(g).name or ''))
                         tilt = max(tilt, math.degrees(math.acos(min(1.0, d.xmat[sim.base][8]))))
                     self.assertEqual(sequence.stage, stage, sequence.error)

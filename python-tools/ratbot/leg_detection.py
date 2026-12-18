@@ -20,7 +20,8 @@ Stop angles depend on the physical parts, so they are recorded per design
 on the robot ("learning") rather than computed. Until a design has a
 recording, detection can say only that nothing recorded matches. Parts get
 adjusted, so a design still matches when a minority of its stops have moved;
-when none matches, the closest is offered for re-recording.
+when none matches, the closest is offered for re-recording, and a new
+recording replaces the design's old ones.
 
 A sweep that fails on a transient cause (a servo briefly not answering, a leg
 nudged) is retried after every servo has been checked; a persistent cause
@@ -45,7 +46,6 @@ KNEE_GAP = 8.0               # mm kept between the five-bar knee pins
 CONTACT_TOLERANCE = 8.0      # deg; a recorded stop must recur within this
 MIN_MATCHES = 4              # agreeing stops needed before naming a design
 MAX_DISAGREE = 0.25          # share of compared stops that may have moved
-MAX_RUNS = 5                 # recordings kept per design
 RETRYABLE = {1, 5, 7, 8, 10}  # busy, setup failed, stopped answering, nudged, timed out
 MAX_RETRIES = 3              # per sweep
 ROUNDS = (('q1', +1), ('q1', -1), ('q2', +1), ('q2', -1))
@@ -258,11 +258,12 @@ class SignatureStore:
         return self.data.get(design_key, {}).get('runs', [])
 
     def record(self, design_key, measurement):
-        runs = (self.runs(design_key) + [measurement])[-MAX_RUNS:]
-        self.data[design_key] = {'runs': runs}
+        """Make ``measurement`` the design's only recording; returns how many it replaced."""
+        replaced = len(self.runs(design_key))
+        self.data[design_key] = {'runs': [measurement]}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.data, indent=1))
-        return len(runs)
+        return replaced
 
 
 def classify(measurement, store, designs=None):
@@ -446,10 +447,12 @@ class LegDetector:
         return notes
 
     def record(self, design_key):
-        """Store the last measurement as a recording of ``design_key``."""
-        count = self.store.record(design_key, self.measurement)
+        """Store the last measurement as ``design_key``'s recording, replacing its old ones.
+
+        Returns how many recordings it replaced."""
+        replaced = self.store.record(design_key, self.measurement)
         self.result = classify(self.measurement, self.store, self.designs)
-        return count
+        return replaced
 
     def _send_round(self):
         # Rounds whose every joint lacks room are skipped, not sent.

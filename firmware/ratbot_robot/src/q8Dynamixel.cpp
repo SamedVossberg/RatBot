@@ -25,6 +25,25 @@ void q8Dynamixel::begin(){
   _dxl.begin(_baudrate);
   _dxl.setPortProtocolVersion(_protocolVersion);
   setOpMode();
+  // A brownout restarts the ESP but not always the servos, which then still hold their last goals (setOpMode left
+  // them alone: with _torqueFlag false it writes no torque). With the flag false the GUI's torque-off packet would
+  // change nothing and write its zero goals instead: every held leg snapped to 0 deg (2026-12-18). So the flag starts
+  // as the legs are: all holding, torque-off then releases them, and a standing robot stays up through the restart.
+  // Some holding (the others lost power with the ESP: one 5 V rail dropped out) are released, so the flag is right
+  // and the next torque-on reaches every servo.
+  uint8_t holding = 0;
+  for (int i = 0; i < _idCount; i++){
+    if (_dxl.readControlTableItem(TORQUE_ENABLE, _DXL[i], _writeTimeout) == 1 && _dxl.getLastLibErrCode() == 0){
+      ++holding;
+    }
+  }
+  if (holding == _idCount){
+    _torqueFlag = _prevTorqueFlag = true;
+    Serial.println("[ROBOT] The legs still hold torque from before the restart: torque stays on");
+  } else if (holding > 0){
+    _dxl.torqueOff(BROADCAST_ID);
+    Serial.printf("[ROBOT] %u of the legs' servos still held torque after the restart: all released\n", holding);
+  }
 
   // Fill the members of structure for bulkWrite using internal packet buffer
   _bw_infos.packet.p_buf = nullptr;
@@ -247,13 +266,20 @@ void q8Dynamixel::bulkWrite(int32_t values[8]){
 }
 
 void q8Dynamixel::writeDegrees(const float deg[8]){
-  for (int i = 0; i < _idCount; i++) _posArray[i] = _deg2Dxl(deg[i]);
+  for (int i = 0; i < _idCount; i++) _posArray[i] = _jointToDxl(i, _trim.clamp(i, deg[i]));
   bulkWrite(_posArray);
 }
 
 bool q8Dynamixel::lastGoalDeg(float deg[8]) const{
-  for (int i = 0; i < _idCount; i++) deg[i] = (_bw_data_xel[i].goal_position - _zeroOffset) * 360.0f / 4096.0f;
+  for (int i = 0; i < _idCount; i++) {
+    deg[i] = _trim.toModel(i, (_bw_data_xel[i].goal_position - _zeroOffset) * 360.0f / 4096.0f);
+  }
   return _goalValid;
+}
+
+void q8Dynamixel::setTrim(const JointTrim::Trim& trim){
+  _trim = trim;
+  expandArrays();
 }
 
 uint16_t* q8Dynamixel::syncRead(){
@@ -267,7 +293,7 @@ uint16_t* q8Dynamixel::syncRead(){
     for (size_t i = 0; i < _idCount; i++){
       // cast to uint16_t since values never exceed 65535 in robot configuration
       byteArray[i*2] = static_cast<uint16_t>(_sr_data[i].present_current + 10000);
-      byteArray[i*2+1] = static_cast<uint16_t>(_sr_data[i].present_position);
+      byteArray[i*2+1] = static_cast<uint16_t>(_sr_data[i].present_position - _trim.offsetTicks(i));
     }
   } else {
     // Fill ByteArray with zeros
@@ -326,7 +352,7 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
       memcpy(_stickFields, fields, sizeof(_stickFields));
       return 13;
     }
-    if (_joystick && _specialCmd != 1 && _specialCmd != 10){
+    if (_joystick && _specialCmd != 1 && _specialCmd != 10 && _specialCmd != 15){
       // 3D control owns the legs. Only the head and switching torque off get
       // through (the GUI's exit): the 11th value, after the profile.
       if (token != nullptr) token = strtok(nullptr, ",");
@@ -354,6 +380,8 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
     } else if (_specialCmd == 7){    // Leg probe: fields are signed sweep bounds (deg)
       memcpy(_probeExcursion, fields, sizeof(fields));
       _probePwm = token != nullptr ? std::atoi(token) : 0;
+      token = token != nullptr ? strtok(nullptr, ",") : nullptr;
+      _probeFromHold = token != nullptr && std::atoi(token) == 1;
       return 7;
     } else if (_specialCmd == 8){    // Abort a running leg probe
       return 8;
@@ -372,12 +400,16 @@ uint8_t q8Dynamixel::parseData(const char* myData) {
       _probeExcursion[0] = fields[0];
       _probePwm = token != nullptr ? std::atoi(token) : 0;
       return 11;
+    } else if (_specialCmd == 15){   // Symmetry calibration (jointTrim.h): eight values, and what they are
+      memcpy(_trimValues, fields, sizeof(fields));
+      _trimKind = token != nullptr ? static_cast<uint8_t>(std::atoi(token)) : JointTrim::QUERY;
+      return 15;
     } else if (_specialCmd != 0){
       // Unknown command: its fields are not joint angles, so never move.
       return 0;
     }
   }
-  for (int i = 0; i < index; i++) _posArray[i] = _deg2Dxl(fields[i]);
+  for (int i = 0; i < index; i++) _posArray[i] = _jointToDxl(i, fields[i]);
   if (token != nullptr) {                   // 10th value is vel/acc profiles
     _profile = std::atoi(token);
     token = strtok(nullptr, ",");
@@ -407,6 +439,10 @@ int32_t q8Dynamixel::_deg2Dxl(float deg){
   return angleDxl;
 }
 
+int32_t q8Dynamixel::_jointToDxl(int joint, float model){
+  return _deg2Dxl(_trim.toWire(joint, model));
+}
+
 float q8Dynamixel::_dxl2Deg(int32_t dxlRaw){
   // Dynamixel joint 0 to 360 deg is 0 to 4096
   const float friendlyPerDxl = 360.0 / 4096.0 / _gearRatio;
@@ -416,19 +452,19 @@ float q8Dynamixel::_dxl2Deg(int32_t dxlRaw){
 
 void q8Dynamixel::expandArrays(){
   for (int i = 0; i < 4; i++){
-    _idleArray[i*2] = _deg2Dxl(_idlePos[0]);
-    _idleArray[i*2+1] = _deg2Dxl(_idlePos[1]);
+    _idleArray[i*2] = _jointToDxl(i*2, _idlePos[0]);
+    _idleArray[i*2+1] = _jointToDxl(i*2+1, _idlePos[1]);
   }
   for (int i = 0; i < 4; i++){
-    _lowArray[i*2] = _deg2Dxl(_jumpLow[0]);
-    _lowArray[i*2+1] = _deg2Dxl(_jumpLow[1]);
+    _lowArray[i*2] = _jointToDxl(i*2, _jumpLow[0]);
+    _lowArray[i*2+1] = _jointToDxl(i*2+1, _jumpLow[1]);
   }
   for (int i = 0; i < 4; i++){
-    _highArray[i*2] = _deg2Dxl(_jumpHigh[0]);
-    _highArray[i*2+1] = _deg2Dxl(_jumpHigh[1]);
+    _highArray[i*2] = _jointToDxl(i*2, _jumpHigh[0]);
+    _highArray[i*2+1] = _jointToDxl(i*2+1, _jumpHigh[1]);
   }
   for (int i = 0; i < 4; i++){
-    _restArray[i*2] = _deg2Dxl(_jumpRest[0]);
-    _restArray[i*2+1] = _deg2Dxl(_jumpRest[1]);
+    _restArray[i*2] = _jointToDxl(i*2, _jumpRest[0]);
+    _restArray[i*2+1] = _jointToDxl(i*2+1, _jumpRest[1]);
   }
 }

@@ -13,7 +13,9 @@ Before anything moves the whole path is checked, per leg and per waypoint:
 inverse kinematics stays on the leg's own branch (elbow behind on the front,
 knee forward on the hind), no joint steps more than 12 deg between waypoints,
 no linkage approaches a change point, and no elbow or knee is pushed further
-into the floor than it started. The legs use full servo output throughout:
+into the floor than it started. A leg folded a little past flat (a fall, or a
+leg pushed by hand) has its foot on the other branch: it first unfolds by its
+elbow crank alone (plan_unfold), then rises with the others. The legs use full servo output throughout:
 before torque comes on, and before lying down, every leg servo must confirm the
 full output cap.
 
@@ -65,6 +67,10 @@ SAG_TOLERANCE = 25.0
 MAX_STEP_DEG = 12.0
 MIN_CLEARANCE = 2.0        # mm between elbow/knee and the floor
 START_TOLERANCE = 5.0      # deg between a measured joint and its IK solution
+# A leg folded a little past flat unfolds first (plan_unfold): to this far inside its own branch, about where a
+# released leg comes to rest on its own, turning its elbow crank at most this far.
+UNFOLD_MARGIN = 12.0
+MAX_UNFOLD = 30.0
 REPLY_TIMEOUT = 1.5
 
 
@@ -126,6 +132,46 @@ def plan_motion(design, start, depth, reach=(0.0, 0.0)):
         previous = positions
         waypoints.append(positions)
     return waypoints, None
+
+
+def _fold(solver, q1, q2):
+    """The ulna's direction from the humerus's (deg, -180..180); its sine has the sign of the leg's own branch
+    (-branch: negative on the front leg, elbow behind; positive on the hind, knee forward). At 180 the leg is folded
+    flat, at 0 stretched straight: the foot crosses to the other branch there."""
+    return (q1 + solver.foot_offset - q2 + 180.0) % 360.0 - 180.0
+
+
+def plan_unfold(design, start):
+    """Waypoints bringing back a leg folded a little past flat, as a fall or a hand can leave it: its elbow crank turns
+    back across flat until the leg sits UNFOLD_MARGIN inside its own branch, the shoulder crank held, so the elbow or
+    knee pivot stays where it is and only the foot swings. Anything else off its branch is refused: further past flat
+    than MAX_UNFOLD is a mirrored build, not a fold, and past straight both legs sit on a knee change point.
+
+    Returns (waypoints, pose after them, None) or (None, None, reason); no waypoints when every leg is on its branch.
+    """
+    goal = list(start)
+    for leg, solver in enumerate(design.leg_solvers()):
+        q1, q2 = start[leg * 2: leg * 2 + 2]
+        fold = _fold(solver, q1, q2)
+        if math.sin(math.radians(fold)) * -solver.branch > 0.0:
+            continue
+        # Back across flat, to UNFOLD_MARGIN inside.
+        turn = (-solver.branch * (180.0 - UNFOLD_MARGIN) - fold + 180.0) % 360.0 - 180.0
+        if abs(turn) > MAX_UNFOLD:
+            return None, None, f'{LEGS[leg]} is folded the other way; set it by hand'
+        goal[leg * 2] = q1 + turn
+    if goal == list(start):
+        return [], list(start), None
+    solvers = design.leg_solvers()
+    steps = max(1, math.ceil(max(abs(g - s) for s, g in zip(start, goal)) / MAX_STEP_DEG))
+    waypoints = []
+    for step in range(1, steps + 1):
+        positions = list(goal) if step == steps else [s + (g - s) * step / steps for s, g in zip(start, goal)]
+        for leg, solver in enumerate(solvers):
+            if near_change_point(solver, *positions[leg * 2: leg * 2 + 2]):
+                return None, None, f'{LEGS[leg]} would pass a linkage change point unfolding; set it by hand'
+        waypoints.append(positions)
+    return waypoints, goal, None
 
 
 def plan_ease(design, start, goal):
@@ -414,20 +460,23 @@ class StandUp:
         servos = telemetry['servos']
         present = [servos[11 + i]['deg'] for i in range(8)]
         start = model_angles(self.design, present)
+        again = ('Turn that leg by hand back to its usual pose, then press F.' if self._table is not None
+                 else 'Fold that leg by hand into its usual resting pose, then press T.')
+        unfold, unfolded, error = plan_unfold(self.design, start)
+        if error:
+            return self._fail(error, Diagnosis('pose', error, again))
         if self._table is not None:
-            waypoints, error = plan_ease(self.design, start, self._frames[0])
-            again = 'Turn that leg by hand back to its usual pose, then press F.'
+            waypoints, error = plan_ease(self.design, unfolded, self._frames[0])
             self._then = 'recovering'
         else:
-            waypoints, error = plan_motion(self.design, start, STAND_DEPTH,
+            waypoints, error = plan_motion(self.design, unfolded, STAND_DEPTH,
                                            (STAND_REACH_FRONT, STAND_REACH_HIND))
-            again = 'Fold that leg by hand into its usual resting pose, then press T.'
         if error:
             return self._fail(error, Diagnosis('pose', error, again))
         # Commands follow each servo's own turn, so nothing spins a revolution.
         self.robot.set_turn_offsets(present, start)
         self._start = start
-        self._steps = deque(waypoints)
+        self._steps = deque(unfold + waypoints)
         self._request_cap(FULL_PWM, then='arm')
 
     def _request_cap(self, pwm, then):

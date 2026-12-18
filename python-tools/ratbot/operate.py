@@ -34,6 +34,8 @@ from recovery import HIGH_JUMP_FILE, HIGH_JUMP_P_GAIN, JUMP_FILE, REAR_FILE, Rec
 from stand_up import StandUp, FULL_PWM, model_angles
 import robot_view
 from startup_flow import StartupFlow
+from symmetry_calibration import SymmetryCalibration
+import joint_trim
 
 # Pygame config
 SPEED = 200
@@ -127,6 +129,7 @@ q8.add_listener(control_panel.robot_command)
 view_problem_logged = False
 tilt_ready, still_since = True, 0.0
 calibration = LegCalibration(q8)
+symmetry = SymmetryCalibration(q8)
 head = HeadControl(q8)
 imu_walk = ImuWalk(q8)
 
@@ -194,6 +197,7 @@ def begin_operation(design):
     else:
         # Torque stays off: the legs are released until the user stands it up.
         log.info(f'{design.title} legs. Set the robot down on its feet, then press T to stand up.')
+        q8.query_trim()                 # the symmetry calibration the robot keeps, if any (reply: TAG_TRIM)
         if not robot_view.available():
             log.info('Install mujoco (pip install mujoco) to see the 3D model instead of the schematic.')
 
@@ -241,6 +245,33 @@ def resume_imu_walk():
         log.info("3D control: standing the robot up again.")
     return step
 
+def open_symmetry():
+    """O: the symmetry calibration (symmetry_calibration.py), for legs with their own hind model."""
+    if not fitted_design.per_leg:
+        log.info(f"The symmetry calibration is for the biomimetic legs; not for {fitted_design.title} legs.")
+    elif (imu_walk.engaged or imu_walk.on or (trot is not None and trot.walking) or
+            stand_up.stage in MOVING_STAGES + ('reared',)):
+        log.info("Finish the current motion (and switch 3D control off) before the symmetry calibration.")
+    else:
+        symmetry.open(fitted_design)
+        log.info("Symmetry calibration: lift the robot so all four legs hang free, then press Enter. "
+                 "The legs are released first.")
+
+def symmetry_keys(events):
+    """The symmetry calibration owns Enter and Backspace while it is open."""
+    for event in events:
+        if event.type != pygame.KEYDOWN:
+            continue
+        starting = symmetry.stage in ('confirm', 'failed')
+        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            symmetry.enter()
+        elif event.key == pygame.K_BACKSPACE and starting:
+            symmetry.clear()
+        else:
+            continue
+        if starting:
+            stand_up.release()          # torque went off: T reads the legs afresh afterwards
+
 def calibration_keys(events):
     """Calibration owns the arrow keys and Enter while it is open."""
     for event in events:
@@ -287,10 +318,12 @@ def stream_trot():
             step = trot.tick()
             if not step:
                 continue
-            if q8.move_all(step[0], step[1], False):
-                stand_up.set_commanded(step[0])
+            frame = q8.limit(step[0])       # inside the symmetry calibration's gait range
+            if q8.move_all(frame, step[1], False):
+                stand_up.set_commanded(frame)
             else:
-                q8.move_all(*trot.stop(), False)
+                home, ease = trot.stop()
+                q8.move_all(q8.limit(home), ease, False)
                 log.error("Could not send a trot frame; stopped.")
 
 sys.setswitchinterval(0.001)        # the thread waits at most this long for Python
@@ -348,12 +381,17 @@ while True:
         calibration.cancel()
         log.info("Leg calibration cancelled.")
         escape_pressed = False
+    if symmetry.active and escape_pressed:
+        symmetry.cancel()
+        escape_pressed = False
     if (any(event.type == pygame.QUIT for event in events) or escape_pressed
-            or (not calibration.active and input_handler.button_pressed_once('exit', events))):
+            or (not calibration.active and not symmetry.active
+                and input_handler.button_pressed_once('exit', events))):
         break
 
     control_panel.handle_mouse(events)
     calibration.update()
+    symmetry.update()
     if not calibration.active:
         # Head: arrows (or the pad's triggers) turn it inside its collision
         # limits, Down centres it. In 3D control too: the robot takes head
@@ -365,6 +403,10 @@ while True:
         head.update(input_handler.head_direction(), centre_head)
     if calibration.active:
         calibration_keys(events)
+    elif symmetry.active:
+        symmetry_keys(events)
+    elif input_handler.keyboard_action_pressed_once('symmetry', events):
+        open_symmetry()
     elif input_handler.keyboard_action_pressed_once('change_legs', events):
         if (sitting_pose.blocks_movement() or rearing_pose.blocks_movement() or imu_walk.engaged or imu_walk.on or
                 (stand_up is not None and stand_up.stage in ('measuring', 'capping', 'gaining', 'rising',
@@ -390,7 +432,7 @@ while True:
     imu_pressed = input_handler.pressed_once('imu_walk', events)
     if stand_up is not None and sit_pressed:
         log.info(f"Sitting is not enabled for {fitted_design.title} legs yet.")
-    rear_table_pressed = rear_pressed and stand_up is not None and not calibration.active
+    rear_table_pressed = rear_pressed and stand_up is not None and not calibration.active and not symmetry.active
     if calibration.active or stand_up is not None:
         sit_pressed = rear_pressed = False
     if rear_pressed:
@@ -430,7 +472,7 @@ while True:
     loop_lock.release()
     window.fill(eth.BACKGROUND)
     if stand_up is not None:
-        display_pose = stand_up
+        display_pose = symmetry.over(stand_up) if symmetry.active else stand_up
     else:
         display_pose = rearing_pose if rearing_pose.blocks_movement() else sitting_pose
     control_panel.draw(window, gait_manager.current_gait, display_pose, calibration,
@@ -445,6 +487,9 @@ while True:
 
     if calibration.blocks_movement():
         # Torque holds the mounting pose; nothing else may command the joints.
+        pass
+    elif symmetry.blocks_movement():
+        # The symmetry calibration drives and sweeps the legs; nothing else may command them.
         pass
     elif stand_up is not None and (imu_walk.engaged or imu_pressed):
         # 3D control (I): the IMU walking policy on the robot drives the legs.
@@ -493,6 +538,7 @@ while True:
             still_since = time.monotonic()
         if trot is not None and trot.walking and not moving_input:
             home, ease = trot.stop()
+            home = q8.limit(home)
             q8.move_all(home, ease, False)
             stand_up.set_commanded(home)
         if stand_pressed:
@@ -666,7 +712,7 @@ while True:
         outcome = imu_walk.feed(reply)
         if outcome == 'stopped':
             # The robot handed the legs back, treading in place: ease to the standing pose.
-            home = trot.home if trot is not None else standing_positions(fitted_design)
+            home = q8.limit(trot.home if trot is not None else standing_positions(fitted_design))
             q8.move_all(home, 500, False)
             stand_up.set_commanded(home)
         elif outcome == 'fell':
@@ -680,15 +726,23 @@ while True:
             control_panel.robot_measured(model_angles(
                 fitted_design, [reply['servos'][11 + i]['deg'] for i in range(8)]))
         calibration.feed(reply)
+        if symmetry.active:
+            symmetry.feed(reply)
+        elif reply['kind'] == 'trim':
+            # The calibration the robot keeps (asked at the start): its range clamps the GUI's gait frames.
+            q8.gait_limits = list(zip(reply['low'], reply['high'])) if reply['calibrated'] else None
+            if reply['calibrated']:
+                log.info(f"Symmetry calibration in use: {joint_trim.describe(reply)}.")
         if stand_up is not None:
             stand_up.feed(reply)
         elif reply['kind'] == 'cap' and reply['confirmed'] != 0xFF:
             log.error("Not every leg servo confirmed full output; press X to recover the servos.")
     for line in calibration.reports() + (stand_up.reports() if stand_up is not None else []):
         log.error(line)
-    for level, text in imu_walk.messages:
+    for level, text in imu_walk.messages + symmetry.messages:
         getattr(log, level)(text)
     imu_walk.messages.clear()
+    symmetry.messages.clear()
     for raw_data in lines:
         if request == "battery" and raw_data and raw_data[0].isdigit():
             log.info(f"Battery: {int(raw_data[0])}%")

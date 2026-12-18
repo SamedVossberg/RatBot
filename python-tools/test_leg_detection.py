@@ -373,11 +373,14 @@ class DetectionTests(unittest.TestCase):
         self.assertIsNone(ld.head_limits({+1: {'kind': 'contact', 'stop': 5.0},
                                           -1: {'kind': 'contact', 'stop': -30.0}}))
 
-    def test_recordings_persist_and_are_capped(self):
+    def test_a_recording_persists_and_replaces_the_old_ones(self):
         store = ld.SignatureStore()
-        for _ in range(ld.MAX_RUNS + 2):
-            store.record('BIOMIMETIC', {'FL.q1+': {'kind': 'free'}})
-        self.assertEqual(len(ld.SignatureStore().runs('BIOMIMETIC')), ld.MAX_RUNS)
+        self.assertEqual(store.record('BIOMIMETIC', {'FL.q1+': {'kind': 'free'}}), 0)
+        store.record('Q8', {'FL.q1+': {'kind': 'free'}})
+        self.assertEqual(store.record('BIOMIMETIC', {'FL.q1+': {'kind': 'contact', 'stop': 40.0}}), 1)
+        stored = ld.SignatureStore()
+        self.assertEqual(stored.runs('BIOMIMETIC'), [{'FL.q1+': {'kind': 'contact', 'stop': 40.0}}])
+        self.assertEqual(len(stored.runs('Q8')), 1)     # other designs untouched
         ld.save_last_design('BIOMIMETIC')
         self.assertEqual(ld.load_last_design(), 'BIOMIMETIC')
 

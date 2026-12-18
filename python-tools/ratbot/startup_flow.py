@@ -68,11 +68,14 @@ class StartupFlow:
                 design = self.highlighted()
                 if self.pending_record != design.key:
                     self.pending_record = design.key
-                    self.log.info(f'Press R again to record these stops as {design.title}.')
+                    old = len(self.detector.store.runs(design.key))
+                    self.log.info(f'Press R again to record these stops as {design.title}'
+                                  + (f', replacing its {old} earlier recording(s).' if old else '.'))
                 else:
                     self.pending_record = None
-                    count = self.detector.record(design.key)
-                    self.log.info(f'Recorded these stops as {design.title} ({count} recording(s)).')
+                    replaced = self.detector.record(design.key)
+                    self.log.info(f'Recorded these stops as {design.title}'
+                                  + (f', replacing {replaced} earlier recording(s).' if replaced else '.'))
         return quit_requested
 
     def _enter(self):
@@ -134,12 +137,18 @@ class StartupFlow:
         return 0
 
     # --- presentation ----------------------------------------------------
+    def _record_prompt(self):
+        design = self.highlighted()
+        if self.detector.store.runs(design.key):
+            return f'R again: replace the stops recorded for {design.title}'
+        return f'R again: record as {design.title}'
+
     def label(self):
         return {
             'connecting': 'Contacting the robot...  |  Esc: Exit',
             'lift': 'Enter: detect legs   M: choose manually   Esc: Exit',
             'detecting': 'Detecting legs - keep the robot lifted  |  Esc: stop',
-            'result': ('R again: record as ' + self.highlighted().title if self.pending_record
+            'result': (self._record_prompt() if self.pending_record
                        else 'Up/Down: design   Enter: use it   R: record as its stops   M: list   Esc: Exit'),
             'choose': 'Up/Down: design   Enter: use it   Esc: Exit',
             'failed': 'Enter: try again   M: choose manually   Esc: Exit',

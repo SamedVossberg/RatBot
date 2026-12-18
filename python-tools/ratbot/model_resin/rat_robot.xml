@@ -1,0 +1,926 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="rat_robot">
+  <compiler angle="radian" eulerseq="XYZ" inertiafromgeom="false" meshdir="export/Q8bot_rev2_5_SQuRo_Leg" fusestatic="true" autolimits="true" />
+  <option timestep="0.001" integrator="implicitfast" cone="elliptic" impratio="100" noslip_iterations="3" />
+  <default>
+    <default class="rat">
+      <default class="visual">
+        <geom contype="0" conaffinity="0" group="2" />
+      </default>
+      <default class="col_body">
+        <geom contype="2" conaffinity="5" group="3" condim="3" rgba="0.9 0.35 0.2 0.45" />
+      </default>
+      <default class="col_leg">
+        <geom contype="4" conaffinity="7" group="3" condim="3" rgba="0.9 0.35 0.2 0.45" />
+      </default>
+      <default class="col_foot">
+        <geom contype="4" conaffinity="7" group="3" condim="3" rgba="0.9 0.35 0.2 0.45" friction="0.8 0.02 0.001" priority="1" />
+      </default>
+      <default class="col_tail">
+        <geom contype="2" conaffinity="5" group="3" condim="3" rgba="0.9 0.35 0.2 0.45" solref="0.05 1" solimp="0.6 0.95 0.005" />
+      </default>
+      <default class="xl330">
+        <joint armature="0.000115" damping="0.00536057119" frictionloss="0.004" />
+        <position kp="0.247454465" kv="0.00395927144" forcerange="-0.215 0.215" ctrlrange="-3.14159265 3.14159265" />
+      </default>
+      <default class="bearing">
+        <joint damping="1e-05" />
+      </default>
+      <default class="loop">
+        <equality solref="0.002 1" solimp="0.9999 0.9999 0.001 0.5 2" />
+      </default>
+      <default class="sensor_site">
+        <site group="4" rgba="0.2 0.9 0.3 0.5" />
+      </default>
+    </default>
+  </default>
+  <asset>
+    <mesh name="XL330_M077_T_1" file="meshes/XL330_M077_T_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_8mm_1" file="meshes/M2_Tapping_Screw_8mm_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_29" file="meshes/M2_Tapping_Screw_6mm_29.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Q8_PCB_V2_3_1" file="meshes/Q8_PCB_V2_3_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Batt_Clip_keystone-PN1017-1_1" file="meshes/Batt_Clip_keystone-PN1017-1_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Batt_Clip_keystone-PN1087-1_1" file="meshes/Batt_Clip_keystone-PN1087-1_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Batt_KeepPower_14500_P1450C2_1" file="meshes/Batt_KeepPower_14500_P1450C2_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_2" file="meshes/XL330_M077_T_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_3" file="meshes/XL330_M077_T_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_4" file="meshes/XL330_M077_T_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_5" file="meshes/XL330_M077_T_5.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_6" file="meshes/XL330_M077_T_6.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_7" file="meshes/XL330_M077_T_7.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_8" file="meshes/XL330_M077_T_8.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_8mm_2" file="meshes/M2_Tapping_Screw_8mm_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_8mm_3" file="meshes/M2_Tapping_Screw_8mm_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Batt_Clip_keystone-PN1087-1_2" file="meshes/Batt_Clip_keystone-PN1087-1_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Batt_Clip_keystone-PN1017-1_2" file="meshes/Batt_Clip_keystone-PN1017-1_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Batt_KeepPower_14500_P1450C2_2" file="meshes/Batt_KeepPower_14500_P1450C2_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_30" file="meshes/M2_Tapping_Screw_6mm_30.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_8mm_4" file="meshes/M2_Tapping_Screw_8mm_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_8mm_5" file="meshes/M2_Tapping_Screw_8mm_5.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_8mm_6" file="meshes/M2_Tapping_Screw_8mm_6.stl" scale="0.001 0.001 0.001" />
+    <mesh name="RatHead_Neck_Clamp_1" file="meshes/RatHead_Neck_Clamp_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="RatHead_Hardware_1" file="meshes/RatHead_Hardware_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Q8_Main_Frame_HeadMount_Belly_1" file="meshes/Q8_Main_Frame_HeadMount_Belly_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="XL330_M077_T_11" file="meshes/XL330_M077_T_11.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Q8_Main_Frame_HeadMount_Belly_2" file="meshes/Q8_Main_Frame_HeadMount_Belly_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="RatHead_Cap_v2_1" file="meshes/RatHead_Cap_v2_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="RatTail_Hardware_1" file="meshes/RatTail_Hardware_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="RatTail_1" file="meshes/RatTail_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ElbowCrank_P_3" file="meshes/SQ3_ElbowCrank_P_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ShoulderCrank_P_3" file="meshes/SQ3_ShoulderCrank_P_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_Humerus_P_3" file="meshes/SQ3_Humerus_P_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_KneePushrod_P_3" file="meshes/SQ3_KneePushrod_P_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_HipPushrod_P_3" file="meshes/SQ3_HipPushrod_P_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_61" file="meshes/692ZZ_Ball_Bearing_61.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_62" file="meshes/692ZZ_Ball_Bearing_62.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_63" file="meshes/692ZZ_Ball_Bearing_63.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_64" file="meshes/692ZZ_Ball_Bearing_64.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_65" file="meshes/692ZZ_Ball_Bearing_65.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_66" file="meshes/692ZZ_Ball_Bearing_66.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_142" file="meshes/M2_Tapping_Screw_6mm_142.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_143" file="meshes/M2_Tapping_Screw_6mm_143.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_144" file="meshes/M2_Tapping_Screw_6mm_144.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_145" file="meshes/M2_Tapping_Screw_6mm_145.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_146" file="meshes/M2_Tapping_Screw_6mm_146.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_147" file="meshes/M2_Tapping_Screw_6mm_147.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_148" file="meshes/M2_Tapping_Screw_6mm_148.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_149" file="meshes/M2_Tapping_Screw_6mm_149.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_150" file="meshes/M2_Tapping_Screw_6mm_150.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_151" file="meshes/M2_Tapping_Screw_6mm_151.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_UlnaFoot_P_2" file="meshes/SQ3_UlnaFoot_P_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ElbowCrank_N_3" file="meshes/SQ3_ElbowCrank_N_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ShoulderCrank_N_3" file="meshes/SQ3_ShoulderCrank_N_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_Humerus_N_3" file="meshes/SQ3_Humerus_N_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_KneePushrod_N_3" file="meshes/SQ3_KneePushrod_N_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_HipPushrod_N_3" file="meshes/SQ3_HipPushrod_N_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_67" file="meshes/692ZZ_Ball_Bearing_67.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_68" file="meshes/692ZZ_Ball_Bearing_68.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_69" file="meshes/692ZZ_Ball_Bearing_69.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_70" file="meshes/692ZZ_Ball_Bearing_70.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_71" file="meshes/692ZZ_Ball_Bearing_71.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_72" file="meshes/692ZZ_Ball_Bearing_72.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_152" file="meshes/M2_Tapping_Screw_6mm_152.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_153" file="meshes/M2_Tapping_Screw_6mm_153.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_154" file="meshes/M2_Tapping_Screw_6mm_154.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_155" file="meshes/M2_Tapping_Screw_6mm_155.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_156" file="meshes/M2_Tapping_Screw_6mm_156.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_157" file="meshes/M2_Tapping_Screw_6mm_157.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_158" file="meshes/M2_Tapping_Screw_6mm_158.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_159" file="meshes/M2_Tapping_Screw_6mm_159.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_160" file="meshes/M2_Tapping_Screw_6mm_160.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_161" file="meshes/M2_Tapping_Screw_6mm_161.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_UlnaFoot_N_2" file="meshes/SQ3_UlnaFoot_N_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ElbowCrank_P_4" file="meshes/SQ3_ElbowCrank_P_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ShoulderCrank_P_4" file="meshes/SQ3_ShoulderCrank_P_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_Humerus_P_4" file="meshes/SQ3_Humerus_P_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_KneePushrod_P_4" file="meshes/SQ3_KneePushrod_P_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_HipPushrod_P_4" file="meshes/SQ3_HipPushrod_P_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_73" file="meshes/692ZZ_Ball_Bearing_73.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_74" file="meshes/692ZZ_Ball_Bearing_74.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_75" file="meshes/692ZZ_Ball_Bearing_75.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_76" file="meshes/692ZZ_Ball_Bearing_76.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_77" file="meshes/692ZZ_Ball_Bearing_77.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_78" file="meshes/692ZZ_Ball_Bearing_78.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_162" file="meshes/M2_Tapping_Screw_6mm_162.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_163" file="meshes/M2_Tapping_Screw_6mm_163.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_164" file="meshes/M2_Tapping_Screw_6mm_164.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_165" file="meshes/M2_Tapping_Screw_6mm_165.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_166" file="meshes/M2_Tapping_Screw_6mm_166.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_167" file="meshes/M2_Tapping_Screw_6mm_167.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_168" file="meshes/M2_Tapping_Screw_6mm_168.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_169" file="meshes/M2_Tapping_Screw_6mm_169.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_170" file="meshes/M2_Tapping_Screw_6mm_170.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_171" file="meshes/M2_Tapping_Screw_6mm_171.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ4_UlnaFootHind_P_3" file="meshes/SQ4_UlnaFootHind_P_3.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ElbowCrank_N_4" file="meshes/SQ3_ElbowCrank_N_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_ShoulderCrank_N_4" file="meshes/SQ3_ShoulderCrank_N_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_Humerus_N_4" file="meshes/SQ3_Humerus_N_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_KneePushrod_N_4" file="meshes/SQ3_KneePushrod_N_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ3_HipPushrod_N_4" file="meshes/SQ3_HipPushrod_N_4.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_79" file="meshes/692ZZ_Ball_Bearing_79.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_80" file="meshes/692ZZ_Ball_Bearing_80.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_81" file="meshes/692ZZ_Ball_Bearing_81.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_82" file="meshes/692ZZ_Ball_Bearing_82.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_83" file="meshes/692ZZ_Ball_Bearing_83.stl" scale="0.001 0.001 0.001" />
+    <mesh name="692ZZ_Ball_Bearing_84" file="meshes/692ZZ_Ball_Bearing_84.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_172" file="meshes/M2_Tapping_Screw_6mm_172.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_173" file="meshes/M2_Tapping_Screw_6mm_173.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_174" file="meshes/M2_Tapping_Screw_6mm_174.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_175" file="meshes/M2_Tapping_Screw_6mm_175.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_176" file="meshes/M2_Tapping_Screw_6mm_176.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_177" file="meshes/M2_Tapping_Screw_6mm_177.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_178" file="meshes/M2_Tapping_Screw_6mm_178.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_179" file="meshes/M2_Tapping_Screw_6mm_179.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_180" file="meshes/M2_Tapping_Screw_6mm_180.stl" scale="0.001 0.001 0.001" />
+    <mesh name="M2_Tapping_Screw_6mm_181" file="meshes/M2_Tapping_Screw_6mm_181.stl" scale="0.001 0.001 0.001" />
+    <mesh name="SQ4_UlnaFootHind_N_3" file="meshes/SQ4_UlnaFootHind_N_3.stl" scale="0.001 0.001 0.001" />
+  </asset>
+  <worldbody>
+    <body name="base" pos="0 0 0.0645125651" quat="1 0 0 0" childclass="rat">
+      <freejoint name="floating_base" />
+      <inertial pos="0.00296558697 -0.00436800245 -0.00831592022" quat="-0.00785955678 -0.00718467711 0.695318229 -0.718623106" mass="0.00675866367" diaginertia="1.11759105e-06 1.03689576e-05 1.13589862e-05" />
+      <frame name="cad_frame" quat="0 0 0.707106781 -0.707106781">
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_trunk_0" class="col_body" type="box" pos="0 0.00728566587 0" size="0.06 0.0187856656 0.0264" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_neck_clamp_1" class="col_body" type="box" pos="-0.0729 0.0166 -0.00015" size="0.0129 0.006 0.00965" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_rump_2" class="col_body" type="box" pos="0.069 0.0134207084 -0.0001" size="0.009 0.011179292 0.01" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_3" class="col_tail" type="capsule" fromto="0.0795 0.00589310139 -1.92582607e-06 0.0915 0.00236398173 -1.81391835e-06" size="0.00289313206" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_4" class="col_tail" type="capsule" fromto="0.0915 0.00236398173 -1.81391835e-06 0.1035 4.12403792e-05 -1.71840191e-06" size="0.00247885448" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_5" class="col_tail" type="capsule" fromto="0.1035 4.12403792e-05 -1.71840191e-06 0.1155 -0.001765144 -1.61007047e-06" size="0.00232380544" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_6" class="col_tail" type="capsule" fromto="0.1155 -0.001765144 -1.61007047e-06 0.1275 -0.00312448923 -1.50248408e-06" size="0.00217541471" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_7" class="col_tail" type="capsule" fromto="0.1275 -0.00312448923 -1.50248408e-06 0.1395 -0.00402336821 -1.37805939e-06" size="0.00202610728" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_8" class="col_tail" type="capsule" fromto="0.1395 -0.00402336821 -1.37805939e-06 0.1515 -0.00442157716 -1.19052827e-06" size="0.00187935811" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_9" class="col_tail" type="capsule" fromto="0.1515 -0.00442157716 -1.19052827e-06 0.1635 -0.00453709126 -1.09136105e-06" size="0.00172956439" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_10" class="col_tail" type="capsule" fromto="0.1635 -0.00453709126 -1.09136105e-06 0.1755 -0.00430743873 -1.11877918e-06" size="0.00158395732" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_11" class="col_tail" type="capsule" fromto="0.1755 -0.00430743873 -1.11877918e-06 0.1875 -0.0036511223 -1.01551414e-06" size="0.00150429296" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_12" class="col_tail" type="capsule" fromto="0.1875 -0.0036511223 -1.01551414e-06 0.1995 -0.00252061442 -9.07145441e-07" size="0.0013790703" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_13" class="col_tail" type="capsule" fromto="0.1995 -0.00252061442 -9.07145441e-07 0.2115 -0.00093102158 -7.95312226e-07" size="0.00124868235" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_tail_14" class="col_tail" type="capsule" fromto="0.2115 -0.00093102158 -7.95312226e-07 0.21797555 -0.00016646916 -3.42719257e-06" size="0.00110909391" />
+        <geom name="Q8_Main_Frame_HeadMount_Belly_1_geom" type="mesh" mesh="Q8_Main_Frame_HeadMount_Belly_1" class="visual" rgba="0.78 0.78 0.76 1" />
+        <body name="XL330_M077_T_1" pos="-0.0305 0 0.0199" quat="0.707106781 0 0 0.707106781">
+          <geom name="XL330_M077_T_1_geom" type="mesh" mesh="XL330_M077_T_1" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.681629936 -0.188445939 0.222787394 -0.670995183" mass="0.0180000049" diaginertia="1.12848864e-06 2.25804768e-06 2.25629402e-06" />
+          <body name="SQ3_ShoulderCrank_P_3" pos="0 0.00975 0.0065" quat="0.707106781 0 0 0.707106781">
+            <joint name="FR_SERVO_shoulder_B" type="hinge" pos="-0.00975 0 -0.00145" axis="0 0 1" class="xl330" range="-0.331263491 1.76313161" />
+            <geom name="SQ3_ShoulderCrank_P_3_geom" type="mesh" mesh="SQ3_ShoulderCrank_P_3" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="-0.0112549247 -0.00185725382 0.00387550425" quat="0.332426533 0.0321450142 0.0907250064 0.938204813" mass="0.00151998348" diaginertia="6.49150584e-08 2.50848822e-08 7.61267534e-08" />
+            <body name="M2_Tapping_Screw_6mm_143" pos="-0.0144115574 0.00377754977 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_143_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_143" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642629e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_145" pos="-0.00508844256 -0.00377754977 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_145_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_145" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642629e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_151" pos="-0.0197730987 -0.0123686657 0.012" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_151_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_151" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="M2_Tapping_Screw_8mm_1" pos="0.0575 0.00125 0.0038" quat="0.707106781 0.707106781 0 0">
+          <geom name="M2_Tapping_Screw_8mm_1_geom" type="mesh" mesh="M2_Tapping_Screw_8mm_1" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00240320582 1.33304543e-13" quat="0.707106781 -0.707106781 0 0" mass="0.000276268851" diaginertia="2.44057865e-09 2.44057867e-09 2.25205442e-10" />
+        </body>
+        <body name="M2_Tapping_Screw_6mm_29" pos="-0.018005 0.022 0.0018" quat="0.707106781 0.707106781 0 0">
+          <geom name="M2_Tapping_Screw_6mm_29_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_29" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00149427143 1.1964285e-13" quat="0.707106781 -0.707106781 0 0" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+        </body>
+        <body name="Q8_PCB_V2_3_1" pos="-0.0762 -0.0254 0.0008" quat="1 0 0 0">
+          <geom name="Q8_PCB_V2_3_1_geom" type="mesh" mesh="Q8_PCB_V2_3_1" class="visual" rgba="0.08 0.40 0.18 1" />
+          <inertial pos="0.076116715 0.0340195052 -0.000721291861" quat="0.99999799 0.00145098501 -0.00122786657 -0.000638623196" mass="0.011458001" diaginertia="1.08516964e-06 1.16569163e-05 1.26354769e-05" />
+        </body>
+        <body name="Batt_Clip_keystone-PN1017-1_1" pos="-0.0377704904 0.0172224 -0.001518" quat="2.46885013e-15 2.46885013e-15 -0.707106781 -0.707106781">
+          <geom name="Batt_Clip_keystone-PN1017-1_1_geom" type="mesh" mesh="Batt_Clip_keystone-PN1017-1_1" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="-0.00118831218 0.0122789636 1.00151818e-08" quat="0.0401195484 0.0404399699 -0.705950191 -0.705966967" mass="0.000352969369" diaginertia="7.25431382e-09 6.75506593e-09 1.80489027e-09" />
+        </body>
+        <body name="Batt_Clip_keystone-PN1087-1_1" pos="0.0172173096 0.0172224 -0.001518" quat="0.707106781 0.707106781 0 0">
+          <geom name="Batt_Clip_keystone-PN1087-1_1_geom" type="mesh" mesh="Batt_Clip_keystone-PN1087-1_1" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="-0.000217760904 0.0108842004 5.80444258e-14" quat="0.707105947 -0.707105411 -0.0013517063 0.00113591641" mass="0.0002253716" diaginertia="4.84482826e-09 4.14127259e-09 7.21459403e-10" />
+        </body>
+        <body name="Batt_KeepPower_14500_P1450C2_1" pos="-0.0102765904 0.0172224 0.0099748" quat="1 0 0 0">
+          <geom name="Batt_KeepPower_14500_P1450C2_1_geom" type="mesh" mesh="Batt_KeepPower_14500_P1450C2_1" class="visual" rgba="0.15 0.30 0.75 1" />
+          <inertial pos="8.58957028e-05 0 0" quat="1 0 0 0" mass="0.025" diaginertia="6.40499869e-07 5.77055162e-06 5.77055162e-06" />
+        </body>
+        <body name="XL330_M077_T_2" pos="-0.05 0 0.0199" quat="0 0 0 -1">
+          <geom name="XL330_M077_T_2_geom" type="mesh" mesh="XL330_M077_T_2" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.00751990603 -0.290785879 0.0242830757 -0.956450394" mass="0.0180000049" diaginertia="2.25804768e-06 1.12848864e-06 2.25629402e-06" />
+          <body name="SQ3_ElbowCrank_P_3" pos="-0.00975 0 0.0065" quat="1 0 0 0">
+            <joint name="FR_SERVO_elbow_A" type="hinge" pos="0.00975 0 -0.00145" axis="0 0 1" class="xl330" />
+            <geom name="SQ3_ElbowCrank_P_3_geom" type="mesh" mesh="SQ3_ElbowCrank_P_3" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="0.0112596653 -0.00197886959 0.00200740752" quat="0.320116407 0.000210762237 -0.000624233397 -0.947377988" mass="0.00101809388" diaginertia="4.54871567e-08 1.57787865e-08 5.8661147e-08" />
+            <body name="SQ3_Humerus_P_3" pos="0 0 0" quat="1 0 0 0">
+              <joint name="FR_BRG_A_humerus" type="hinge" pos="0.00975 0 0.006" axis="0 0 1" class="bearing" />
+              <geom name="SQ3_Humerus_P_3_A_boss_0" class="col_leg" type="cylinder" fromto="0.00975 0 0.005 0.00975 0 0.0085" size="0.0042" />
+              <geom name="SQ3_Humerus_P_3_D_boss_1" class="col_leg" type="cylinder" fromto="-0.000273098715 -0.0123686657 0.005 -0.000273098715 -0.0123686657 0.0085" size="0.003" />
+              <geom name="SQ3_Humerus_P_3_F_boss_2" class="col_leg" type="cylinder" fromto="-0.0122038601 -0.027091418 0.005 -0.0122038601 -0.027091418 0.0085" size="0.003" />
+              <geom name="SQ3_Humerus_P_3_humerus_AD_3" class="col_leg" type="capsule" fromto="0.00975 0 0.00675 -0.000273098715 -0.0123686657 0.00675" size="0.00242364352" />
+              <geom name="SQ3_Humerus_P_3_humerus_DF_4" class="col_leg" type="capsule" fromto="-0.000273098715 -0.0123686657 0.00675 -0.0122038601 -0.027091418 0.00675" size="0.00250194705" />
+              <geom name="SQ3_Humerus_P_3_geom" type="mesh" mesh="SQ3_Humerus_P_3" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="-0.00146313999 -0.013837099 0.00652592167" quat="0.333968052 -0.000190511472 -0.000524772183 0.942584229" mass="0.000788889409" diaginertia="1.05768944e-07 3.32394068e-09 1.07035375e-07" />
+              <body name="SQ3_HipPushrod_P_3" pos="0 0 0" quat="1 0 0 0">
+                <joint name="FR_BRG_D_hiprod" type="hinge" pos="-0.000273098715 -0.0123686657 0.0105" axis="0 0 1" class="bearing" />
+                <geom name="SQ3_HipPushrod_P_3_geom" type="mesh" mesh="SQ3_HipPushrod_P_3" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="-0.0100230384 -0.0123686173 0.0110512077" quat="5.90484998e-06 1.68507321e-07 -2.47300665e-06 1" mass="0.000416631515" diaginertia="2.26584276e-09 2.4447572e-08 2.56480591e-08" />
+                <body name="692ZZ_Ball_Bearing_65" pos="-0.000273098715 -0.0123686657 0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_65_geom" type="mesh" mesh="692ZZ_Ball_Bearing_65" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="692ZZ_Ball_Bearing_66" pos="-0.0197730987 -0.0123686657 0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_66_geom" type="mesh" mesh="692ZZ_Ball_Bearing_66" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+              </body>
+              <body name="692ZZ_Ball_Bearing_61" pos="0.00975 0 0.006" quat="1 0 0 0">
+                <geom name="692ZZ_Ball_Bearing_61_geom" type="mesh" mesh="692ZZ_Ball_Bearing_61" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_149" pos="-0.0122038601 -0.027091418 0.012" quat="0.707106781 0.707106781 0 0">
+                <geom name="M2_Tapping_Screw_6mm_149_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_149" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_150" pos="-0.000273098715 -0.0123686657 0.012" quat="0.707106781 0.707106781 0 0">
+                <geom name="M2_Tapping_Screw_6mm_150_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_150" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="SQ3_UlnaFoot_P_2" pos="0 0 0" quat="1 0 0 0">
+                <joint name="FR_BRG_F_ulna" type="hinge" pos="-0.0122038601 -0.027091418 0.0105" axis="0 0 1" class="bearing" />
+                <geom name="SQ3_UlnaFoot_P_2_knee_F_boss_0" class="col_leg" type="cylinder" fromto="-0.0122038601 -0.027091418 0.009 -0.0122038601 -0.027091418 0.0125" size="0.0042" />
+                <geom name="SQ3_UlnaFoot_P_2_G_boss_1" class="col_leg" type="cylinder" fromto="-0.00286915409 -0.039327241 0.009 -0.00286915409 -0.039327241 0.0125" size="0.003" />
+                <geom name="SQ3_UlnaFoot_P_2_shank_2" class="col_leg" type="capsule" fromto="-0.0122038601 -0.027091418 0.01075 -0.00286915409 -0.039327241 0.01075" size="0.00360017637" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_3" class="col_foot" type="capsule" fromto="0.0098743269 -0.0560312463 0.01075 0.0105538253 -0.0568686637 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_4" class="col_foot" type="capsule" fromto="0.0105538253 -0.0568686637 0.01075 0.0112822531 -0.0576638863 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_5" class="col_foot" type="capsule" fromto="0.0112822531 -0.0576638863 0.01075 0.0120569957 -0.0584140596 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_6" class="col_foot" type="capsule" fromto="0.0120569957 -0.0584140596 0.01075 0.0128752722 -0.0591164909 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_7" class="col_foot" type="capsule" fromto="0.0128752722 -0.0591164909 0.01075 0.0137341453 -0.0597686588 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_8" class="col_foot" type="capsule" fromto="0.0137341453 -0.0597686588 0.01075 0.0146305322 -0.0603682224 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_9" class="col_foot" type="capsule" fromto="0.0146305322 -0.0603682224 0.01075 0.0155612154 -0.0609130297 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_10" class="col_foot" type="capsule" fromto="0.0155612154 -0.0609130297 0.01075 0.0165228541 -0.061401125 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_11" class="col_foot" type="capsule" fromto="0.0165228541 -0.061401125 0.01075 0.0175119967 -0.0618307563 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_12" class="col_foot" type="capsule" fromto="0.0175119967 -0.0618307563 0.01075 0.0185250926 -0.0622003814 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_13" class="col_foot" type="capsule" fromto="0.0185250926 -0.0622003814 0.01075 0.0195585053 -0.0625086738 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_14" class="col_foot" type="capsule" fromto="0.0195585053 -0.0625086738 0.01075 0.0206085255 -0.0627545266 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_15" class="col_foot" type="capsule" fromto="0.0206085255 -0.0627545266 0.01075 0.0216713842 -0.0629370575 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_16" class="col_foot" type="capsule" fromto="0.0216713842 -0.0629370575 0.01075 0.0227432662 -0.0630556112 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_17" class="col_foot" type="capsule" fromto="0.0227432662 -0.0630556112 0.01075 0.0238203241 -0.0631097623 0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_18" class="col_foot" type="sphere" pos="0.0244447994 -0.0637116502 0.01075" size="0.0005" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_19" class="col_foot" type="sphere" pos="0.0243957853 -0.0625121875 0.01075" size="0.0005" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_20" class="col_foot" type="capsule" fromto="0.0244447994 -0.0637116502 0.01075 0.0243957853 -0.0625121875 0.01075" size="0.0005" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_21" class="col_foot" type="capsule" fromto="-0.000373750067 -0.0425981873 0.01075 0.00104511614 -0.0444685417 0.01075" size="0.00200052851" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_22" class="col_foot" type="capsule" fromto="0.00104511614 -0.0444685417 0.01075 0.00235876386 -0.0461683396 0.01075" size="0.00173387156" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_23" class="col_foot" type="capsule" fromto="0.00235876386 -0.0461683396 0.01075 0.00364555369 -0.0478666435 0.01075" size="0.00153918539" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_24" class="col_foot" type="capsule" fromto="0.00364555369 -0.0478666435 0.01075 0.00495014221 -0.0495766828 0.01075" size="0.0013622298" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_25" class="col_foot" type="capsule" fromto="0.00495014221 -0.0495766828 0.01075 0.00624894661 -0.0512846184 0.01075" size="0.0012444587" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_26" class="col_foot" type="capsule" fromto="0.00624894661 -0.0512846184 0.01075 0.00755466849 -0.0529906653 0.01075" size="0.00115429771" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_27" class="col_foot" type="capsule" fromto="0.00755466849 -0.0529906653 0.01075 0.00884812709 -0.0546861156 0.01075" size="0.0011100473" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_28" class="col_foot" type="capsule" fromto="0.00884812709 -0.0546861156 0.01075 0.00946464285 -0.0554942372 0.01075" size="0.00110324007" />
+                <geom name="SQ3_UlnaFoot_P_2_foot_29" class="col_foot" type="capsule" fromto="0.00946464285 -0.0554942372 0.01075 0.0098743269 -0.0560312463 0.01075" size="0.00110324007" />
+                <geom name="SQ3_UlnaFoot_P_2_geom" type="mesh" mesh="SQ3_UlnaFoot_P_2" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="-0.000862479081 -0.041282158 0.0110067414" quat="0.347686514 0.00127702233 0.0010012195 -0.937609436" mass="0.000856771505" diaginertia="1.84064456e-07 4.77726787e-09 1.86714248e-07" />
+                <body name="692ZZ_Ball_Bearing_64" pos="-0.0122038601 -0.027091418 0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_64_geom" type="mesh" mesh="692ZZ_Ball_Bearing_64" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="M2_Tapping_Screw_6mm_148" pos="-0.00286915409 -0.039327241 0.0055" quat="0.707106781 -0.707106781 0 0">
+                  <geom name="M2_Tapping_Screw_6mm_148_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_148" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+                </body>
+                <site name="FR_foot" class="sensor_site" type="sphere" size="0.0015" pos="0.0244447994 -0.0642116502 0.01075" />
+                <site name="FR_foot_zone" class="sensor_site" type="box" pos="0.0112852604 -0.0524046545 0.01075" size="0.014159539 0.0123069957 0.00250052851" rgba="0.2 0.9 0.3 0.15" />
+              </body>
+            </body>
+            <body name="SQ3_KneePushrod_P_3" pos="0 0 0" quat="1 0 0 0">
+              <joint name="FR_BRG_C_kneerod" type="hinge" pos="0.019084706 -0.012235823 0.006" axis="0 0 1" class="bearing" />
+              <geom name="SQ3_KneePushrod_P_3_geom" type="mesh" mesh="SQ3_KneePushrod_P_3" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="0.00810790131 -0.0257815849 0.00649999973" quat="0.333980966 -0.000608538307 -0.00170275991 0.942578084" mass="0.00073440113" diaginertia="1.04741532e-07 3.47527098e-09 1.06337344e-07" />
+              <body name="692ZZ_Ball_Bearing_62" pos="0.019084706 -0.012235823 0.006" quat="1 0 0 0">
+                <geom name="692ZZ_Ball_Bearing_62_geom" type="mesh" mesh="692ZZ_Ball_Bearing_62" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="692ZZ_Ball_Bearing_63" pos="-0.00286915409 -0.039327241 0.007" quat="1 0 0 0">
+                <geom name="692ZZ_Ball_Bearing_63_geom" type="mesh" mesh="692ZZ_Ball_Bearing_63" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.68816089e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+            </body>
+            <body name="M2_Tapping_Screw_6mm_142" pos="0.0145203014 0.00363926159 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_142_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_142" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_144" pos="0.00497969864 -0.00363926159 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_144_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_144" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642629e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_146" pos="0.00975 0 0.0075" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_146_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_146" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.1964287e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_147" pos="0.019084706 -0.012235823 0.0075" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_147_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_147" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="XL330_M077_T_3" pos="0.05 0 0.0199" quat="1.74339709e-15 0 0 -1">
+          <geom name="XL330_M077_T_3_geom" type="mesh" mesh="XL330_M077_T_3" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.00751990603 -0.290785879 0.0242830757 -0.956450394" mass="0.0180000049" diaginertia="2.25804768e-06 1.12848864e-06 2.25629402e-06" />
+          <body name="SQ3_ShoulderCrank_P_4" pos="0.00300967869 0.00927385217 0.0065" quat="0.808914394 0 0 0.587926443">
+            <joint name="HR_SERVO_shoulder_B" type="hinge" pos="-0.00975 0 -0.00145" axis="0 0 1" class="xl330" range="-1.58824962 0.506145483" />
+            <geom name="SQ3_ShoulderCrank_P_4_geom" type="mesh" mesh="SQ3_ShoulderCrank_P_4" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="-0.0112549247 -0.00185725382 0.00387550425" quat="0.332426533 0.0321450142 0.0907250064 0.938204813" mass="0.00151998348" diaginertia="6.49150584e-08 2.50848822e-08 7.61267534e-08" />
+            <body name="M2_Tapping_Screw_6mm_163" pos="-0.0144115574 0.00377754977 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_163_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_163" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19645081e-13" quat="0.500000265 -0.500000265 0.499999735 0.499999735" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_165" pos="-0.00508844256 -0.00377754977 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_165_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_165" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19645081e-13" quat="0.500000265 -0.500000265 0.499999735 0.499999735" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_171" pos="-0.0197730987 -0.0123686657 0.012" quat="0.571988854 0.571988854 -0.415726775 -0.415726775">
+              <geom name="M2_Tapping_Screw_6mm_171_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_171" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="XL330_M077_T_4" pos="-0.05 0 -0.0199" quat="0 1 -3.49148134e-15 -3.49148134e-15">
+          <geom name="XL330_M077_T_4_geom" type="mesh" mesh="XL330_M077_T_4" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.0242830757 -0.956450394 -0.00751990603 0.290785879" mass="0.0180000049" diaginertia="2.25804768e-06 1.12848864e-06 2.25629402e-06" />
+          <body name="SQ3_ElbowCrank_N_3" pos="0.00975 0 0.0065" quat="3.49148134e-15 -3.49148134e-15 -1 0">
+            <joint name="FL_SERVO_elbow_A" type="hinge" pos="0.00975 0 0.00145" axis="6.98296268e-15 0 -1" class="xl330" />
+            <geom name="SQ3_ElbowCrank_N_3_geom" type="mesh" mesh="SQ3_ElbowCrank_N_3" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="0.0112597295 -0.00197882631 -0.00200740718" quat="0.320128228 -0.0002116756 0.000623955495 -0.947373994" mass="0.00101810385" diaginertia="4.54876411e-08 1.57801476e-08 5.86629661e-08" />
+            <body name="SQ3_Humerus_N_3" pos="0 0 0" quat="1 0 0 0">
+              <joint name="FL_BRG_A_humerus" type="hinge" pos="0.00975 0 -0.006" axis="0 0 -1" class="bearing" />
+              <geom name="SQ3_Humerus_N_3_A_boss_0" class="col_leg" type="cylinder" fromto="0.00975 0 -0.0085 0.00975 0 -0.005" size="0.0042" />
+              <geom name="SQ3_Humerus_N_3_D_boss_1" class="col_leg" type="cylinder" fromto="-0.000273098715 -0.0123686657 -0.0085 -0.000273098715 -0.0123686657 -0.005" size="0.003" />
+              <geom name="SQ3_Humerus_N_3_F_boss_2" class="col_leg" type="cylinder" fromto="-0.0122038601 -0.027091418 -0.0085 -0.0122038601 -0.027091418 -0.005" size="0.003" />
+              <geom name="SQ3_Humerus_N_3_humerus_AD_3" class="col_leg" type="capsule" fromto="0.00975 0 -0.00675 -0.000273098715 -0.0123686657 -0.00675" size="0.00242364352" />
+              <geom name="SQ3_Humerus_N_3_humerus_DF_4" class="col_leg" type="capsule" fromto="-0.000273098715 -0.0123686657 -0.00675 -0.0122038601 -0.027091418 -0.00675" size="0.00250194705" />
+              <geom name="SQ3_Humerus_N_3_geom" type="mesh" mesh="SQ3_Humerus_N_3" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="-0.00146313638 -0.013837119 -0.00652592182" quat="0.333967771 0.000177411832 0.000529360892 0.942584329" mass="0.000788886874" diaginertia="1.05763409e-07 3.30718947e-09 1.07013094e-07" />
+              <body name="SQ3_HipPushrod_N_3" pos="0 0 0" quat="1 0 0 0">
+                <joint name="FL_BRG_D_hiprod" type="hinge" pos="-0.000273098715 -0.0123686657 -0.0105" axis="0 0 -1" class="bearing" />
+                <geom name="SQ3_HipPushrod_N_3_geom" type="mesh" mesh="SQ3_HipPushrod_N_3" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="-0.0100231011 -0.0123685744 -0.0110512077" quat="3.39098176e-07 3.50509982e-08 -2.09445037e-06 1" mass="0.000416632795" diaginertia="2.26776439e-09 2.44480483e-08 2.56504538e-08" />
+                <body name="692ZZ_Ball_Bearing_71" pos="-0.000273098715 -0.0123686657 -0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_71_geom" type="mesh" mesh="692ZZ_Ball_Bearing_71" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="692ZZ_Ball_Bearing_72" pos="-0.0197730987 -0.0123686657 -0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_72_geom" type="mesh" mesh="692ZZ_Ball_Bearing_72" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+              </body>
+              <body name="692ZZ_Ball_Bearing_67" pos="0.00975 0 -0.006" quat="1 0 0 0">
+                <geom name="692ZZ_Ball_Bearing_67_geom" type="mesh" mesh="692ZZ_Ball_Bearing_67" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_159" pos="-0.0122038601 -0.027091418 -0.012" quat="0.707106781 -0.707106781 0 0">
+                <geom name="M2_Tapping_Screw_6mm_159_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_159" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19646515e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_160" pos="-0.000273098715 -0.0123686657 -0.012" quat="0.707106781 -0.707106781 0 0">
+                <geom name="M2_Tapping_Screw_6mm_160_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_160" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="SQ3_UlnaFoot_N_2" pos="0 0 0" quat="1 0 0 0">
+                <joint name="FL_BRG_F_ulna" type="hinge" pos="-0.0122038601 -0.027091418 -0.0105" axis="0 0 -1" class="bearing" />
+                <geom name="SQ3_UlnaFoot_N_2_knee_F_boss_0" class="col_leg" type="cylinder" fromto="-0.0122038601 -0.027091418 -0.0125 -0.0122038601 -0.027091418 -0.009" size="0.0042" />
+                <geom name="SQ3_UlnaFoot_N_2_G_boss_1" class="col_leg" type="cylinder" fromto="-0.00286915409 -0.039327241 -0.0125 -0.00286915409 -0.039327241 -0.009" size="0.003" />
+                <geom name="SQ3_UlnaFoot_N_2_shank_2" class="col_leg" type="capsule" fromto="-0.0122038601 -0.027091418 -0.01075 -0.00286915409 -0.039327241 -0.01075" size="0.00360017637" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_3" class="col_foot" type="capsule" fromto="0.0098743269 -0.0560312463 -0.01075 0.0105538253 -0.0568686637 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_4" class="col_foot" type="capsule" fromto="0.0105538253 -0.0568686637 -0.01075 0.0112822531 -0.0576638863 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_5" class="col_foot" type="capsule" fromto="0.0112822531 -0.0576638863 -0.01075 0.0120569957 -0.0584140596 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_6" class="col_foot" type="capsule" fromto="0.0120569957 -0.0584140596 -0.01075 0.0128752722 -0.0591164909 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_7" class="col_foot" type="capsule" fromto="0.0128752722 -0.0591164909 -0.01075 0.0137341453 -0.0597686588 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_8" class="col_foot" type="capsule" fromto="0.0137341453 -0.0597686588 -0.01075 0.0146305322 -0.0603682224 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_9" class="col_foot" type="capsule" fromto="0.0146305322 -0.0603682224 -0.01075 0.0155612154 -0.0609130297 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_10" class="col_foot" type="capsule" fromto="0.0155612154 -0.0609130297 -0.01075 0.0165228541 -0.061401125 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_11" class="col_foot" type="capsule" fromto="0.0165228541 -0.061401125 -0.01075 0.0175119967 -0.0618307563 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_12" class="col_foot" type="capsule" fromto="0.0175119967 -0.0618307563 -0.01075 0.0185250926 -0.0622003814 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_13" class="col_foot" type="capsule" fromto="0.0185250926 -0.0622003814 -0.01075 0.0195585053 -0.0625086738 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_14" class="col_foot" type="capsule" fromto="0.0195585053 -0.0625086738 -0.01075 0.0206085255 -0.0627545266 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_15" class="col_foot" type="capsule" fromto="0.0206085255 -0.0627545266 -0.01075 0.0216713842 -0.0629370575 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_16" class="col_foot" type="capsule" fromto="0.0216713842 -0.0629370575 -0.01075 0.0227432662 -0.0630556112 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_17" class="col_foot" type="capsule" fromto="0.0227432662 -0.0630556112 -0.01075 0.0238203241 -0.0631097623 -0.01075" size="0.0011" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_18" class="col_foot" type="sphere" pos="0.0244447994 -0.0637116502 -0.01075" size="0.0005" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_19" class="col_foot" type="sphere" pos="0.0243957853 -0.0625121875 -0.01075" size="0.0005" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_20" class="col_foot" type="capsule" fromto="0.0244447994 -0.0637116502 -0.01075 0.0243957853 -0.0625121875 -0.01075" size="0.0005" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_21" class="col_foot" type="capsule" fromto="-0.000373750067 -0.0425981873 -0.01075 0.00104511614 -0.0444685417 -0.01075" size="0.00200052851" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_22" class="col_foot" type="capsule" fromto="0.00104511614 -0.0444685417 -0.01075 0.00235876386 -0.0461683396 -0.01075" size="0.00173387156" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_23" class="col_foot" type="capsule" fromto="0.00235876386 -0.0461683396 -0.01075 0.00364555369 -0.0478666435 -0.01075" size="0.00153918539" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_24" class="col_foot" type="capsule" fromto="0.00364555369 -0.0478666435 -0.01075 0.00495014221 -0.0495766828 -0.01075" size="0.0013622298" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_25" class="col_foot" type="capsule" fromto="0.00495014221 -0.0495766828 -0.01075 0.00624894661 -0.0512846184 -0.01075" size="0.0012444587" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_26" class="col_foot" type="capsule" fromto="0.00624894661 -0.0512846184 -0.01075 0.00755466849 -0.0529906653 -0.01075" size="0.00115429771" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_27" class="col_foot" type="capsule" fromto="0.00755466849 -0.0529906653 -0.01075 0.00884812709 -0.0546861156 -0.01075" size="0.0011100473" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_28" class="col_foot" type="capsule" fromto="0.00884812709 -0.0546861156 -0.01075 0.00946464285 -0.0554942372 -0.01075" size="0.00110324007" />
+                <geom name="SQ3_UlnaFoot_N_2_foot_29" class="col_foot" type="capsule" fromto="0.00946464285 -0.0554942372 -0.01075 0.0098743269 -0.0560312463 -0.01075" size="0.00110324007" />
+                <geom name="SQ3_UlnaFoot_N_2_geom" type="mesh" mesh="SQ3_UlnaFoot_N_2" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="-0.000862404692 -0.0412820284 -0.0110067403" quat="0.347686699 -0.00128322867 -0.00100356658 -0.937609356" mass="0.000856768822" diaginertia="1.84058223e-07 4.75300767e-09 1.86683766e-07" />
+                <body name="692ZZ_Ball_Bearing_70" pos="-0.0122038601 -0.027091418 -0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_70_geom" type="mesh" mesh="692ZZ_Ball_Bearing_70" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="M2_Tapping_Screw_6mm_158" pos="-0.00286915409 -0.039327241 -0.0055" quat="0.707106781 0.707106781 0 0">
+                  <geom name="M2_Tapping_Screw_6mm_158_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_158" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+                </body>
+                <site name="FL_foot" class="sensor_site" type="sphere" size="0.0015" pos="0.0244447994 -0.0642116502 -0.01075" />
+                <site name="FL_foot_zone" class="sensor_site" type="box" pos="0.0112852604 -0.0524046545 -0.01075" size="0.014159539 0.0123069957 0.00250052851" rgba="0.2 0.9 0.3 0.15" />
+              </body>
+            </body>
+            <body name="SQ3_KneePushrod_N_3" pos="0 0 0" quat="1 0 0 0">
+              <joint name="FL_BRG_C_kneerod" type="hinge" pos="0.019084706 -0.012235823 -0.006" axis="0 0 -1" class="bearing" />
+              <geom name="SQ3_KneePushrod_N_3_geom" type="mesh" mesh="SQ3_KneePushrod_N_3" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="0.00810785704 -0.0257814909 -0.00650000032" quat="0.333968577 0.000607289772 0.0017029538 0.942582474" mass="0.000734401311" diaginertia="1.04746672e-07 3.49586475e-09 1.06363074e-07" />
+              <body name="692ZZ_Ball_Bearing_68" pos="0.019084706 -0.012235823 -0.006" quat="1 0 0 0">
+                <geom name="692ZZ_Ball_Bearing_68_geom" type="mesh" mesh="692ZZ_Ball_Bearing_68" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="692ZZ_Ball_Bearing_69" pos="-0.00286915409 -0.039327241 -0.007" quat="1 0 0 0">
+                <geom name="692ZZ_Ball_Bearing_69_geom" type="mesh" mesh="692ZZ_Ball_Bearing_69" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.68816089e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+            </body>
+            <body name="M2_Tapping_Screw_6mm_152" pos="0.0145203014 0.00363926159 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_152_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_152" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642629e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_154" pos="0.00497969864 -0.00363926159 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_154_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_154" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642629e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_156" pos="0.00975 0 -0.0075" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_156_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_156" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.1964287e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_157" pos="0.019084706 -0.012235823 -0.0075" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_157_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_157" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="XL330_M077_T_5" pos="0.05 0 -0.0199" quat="0 1 -3.49148134e-15 -3.49148134e-15">
+          <geom name="XL330_M077_T_5_geom" type="mesh" mesh="XL330_M077_T_5" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.0242830757 -0.956450394 -0.00751990603 0.290785879" mass="0.0180000049" diaginertia="2.25804768e-06 1.12848864e-06 2.25629402e-06" />
+          <body name="SQ3_ShoulderCrank_N_4" pos="-0.00300967869 0.00927385217 0.0065" quat="2.82430951e-15 -0.587926443 -0.808914394 2.05273421e-15">
+            <joint name="HL_SERVO_shoulder_B" type="hinge" pos="-0.00975 0 0.00145" axis="2.15553579e-15 -6.64194499e-15 -1" class="xl330" range="-0.506145483 1.58824962" />
+            <geom name="SQ3_ShoulderCrank_N_4_geom" type="mesh" mesh="SQ3_ShoulderCrank_N_4" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="-0.011255037 -0.00185720821 -0.00387550802" quat="0.3324218 -0.032147109 -0.0907205349 0.938206851" mass="0.00151998324" diaginertia="6.49173989e-08 2.50864635e-08 7.613055e-08" />
+            <body name="M2_Tapping_Screw_6mm_173" pos="-0.0144115574 0.00377754977 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_173_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_173" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.1964491e-13" quat="0.499999672 0.499999672 -0.500000328 0.500000328" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_175" pos="-0.00508844256 -0.00377754977 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_175_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_175" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.1964491e-13" quat="0.499999968 0.499999968 -0.500000032 0.500000032" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_181" pos="-0.0197730987 -0.0123686657 -0.012" quat="0.571988854 -0.571988854 0.415726775 -0.415726775">
+              <geom name="M2_Tapping_Screw_6mm_181_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_181" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="XL330_M077_T_6" pos="0.0305 0 0.0199" quat="0.707106781 0 0 -0.707106781">
+          <geom name="XL330_M077_T_6_geom" type="mesh" mesh="XL330_M077_T_6" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.670995183 0.222787394 0.188445939 0.681629936" mass="0.0180000049" diaginertia="1.12848864e-06 2.25804768e-06 2.25629402e-06" />
+          <body name="SQ3_ElbowCrank_P_4" pos="-0.00972688617 -0.000670958544 0.0065" quat="0.999407162 0 0 0.034428541">
+            <joint name="HR_SERVO_elbow_A" type="hinge" pos="0.00975 0 -0.00145" axis="0 0 1" class="xl330" />
+            <geom name="SQ3_ElbowCrank_P_4_geom" type="mesh" mesh="SQ3_ElbowCrank_P_4" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="0.0112596653 -0.00197886959 0.00200740752" quat="0.443540918 -0.000590431075 0.000292368261 0.896253882" mass="0.00101809388" diaginertia="1.57787865e-08 4.54871567e-08 5.8661147e-08" />
+            <body name="SQ3_Humerus_P_4" pos="0.000705247707 0.00364073563 0" quat="0.981750198 0 0 -0.190175048">
+              <joint name="HR_BRG_A_humerus" type="hinge" pos="0.00975 0 0.006" axis="0 0 1" class="bearing" />
+              <geom name="SQ3_Humerus_P_4_A_boss_0" class="col_leg" type="cylinder" fromto="0.00975 0 0.005 0.00975 0 0.0085" size="0.0042" />
+              <geom name="SQ3_Humerus_P_4_D_boss_1" class="col_leg" type="cylinder" fromto="-0.000273098715 -0.0123686657 0.005 -0.000273098715 -0.0123686657 0.0085" size="0.003" />
+              <geom name="SQ3_Humerus_P_4_F_boss_2" class="col_leg" type="cylinder" fromto="-0.0122038601 -0.027091418 0.005 -0.0122038601 -0.027091418 0.0085" size="0.003" />
+              <geom name="SQ3_Humerus_P_4_humerus_AD_3" class="col_leg" type="capsule" fromto="0.00975 0 0.00675 -0.000273098715 -0.0123686657 0.00675" size="0.00242364352" />
+              <geom name="SQ3_Humerus_P_4_humerus_DF_4" class="col_leg" type="capsule" fromto="-0.000273098715 -0.0123686657 0.00675 -0.0122038601 -0.027091418 0.00675" size="0.00250194705" />
+              <geom name="SQ3_Humerus_P_4_geom" type="mesh" mesh="SQ3_Humerus_P_4" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="-0.00146313999 -0.013837099 0.00652592167" quat="0.333968052 -0.000190511472 -0.000524772183 0.942584229" mass="0.000788889409" diaginertia="1.05768944e-07 3.32394068e-09 1.07035375e-07" />
+              <body name="SQ3_HipPushrod_P_4" pos="0.0115758364 -0.00881040598 0" quat="0.808914394 0 0 -0.587926443">
+                <joint name="HR_BRG_D_hiprod" type="hinge" pos="-0.000273098715 -0.0123686657 0.0105" axis="0 0 1" class="bearing" />
+                <geom name="SQ3_HipPushrod_P_4_geom" type="mesh" mesh="SQ3_HipPushrod_P_4" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="-0.0100230384 -0.0123686173 0.0110512077" quat="5.90484998e-06 1.68507319e-07 -2.47300664e-06 1" mass="0.000416631515" diaginertia="2.26584276e-09 2.4447572e-08 2.56480591e-08" />
+                <body name="692ZZ_Ball_Bearing_77" pos="-0.0197730987 -0.0123686657 0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_77_geom" type="mesh" mesh="692ZZ_Ball_Bearing_77" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="692ZZ_Ball_Bearing_78" pos="-0.000273098715 -0.0123686657 0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_78_geom" type="mesh" mesh="692ZZ_Ball_Bearing_78" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+              </body>
+              <body name="692ZZ_Ball_Bearing_73" pos="0.00975 0 0.006" quat="0.808914394 0 0 -0.587926443">
+                <geom name="692ZZ_Ball_Bearing_73_geom" type="mesh" mesh="692ZZ_Ball_Bearing_73" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_169" pos="-0.0122038601 -0.027091418 0.012" quat="0.571988854 0.571988854 -0.415726775 -0.415726775">
+                <geom name="M2_Tapping_Screw_6mm_169_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_169" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_170" pos="-0.000273098715 -0.0123686657 0.012" quat="0.571988854 0.571988854 -0.415726775 -0.415726775">
+                <geom name="M2_Tapping_Screw_6mm_170_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_170" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="SQ4_UlnaFootHind_P_3" pos="0.00674066281 0.00927366905 0" quat="0.808911213 0 0 -0.58793082">
+                <joint name="HR_BRG_F_ulna" type="hinge" pos="0.0287416 -0.0292444 0.0105" axis="0 0 1" class="bearing" />
+                <geom name="SQ4_UlnaFootHind_P_3_knee_F_boss_0" class="col_leg" type="cylinder" fromto="0.0287416 -0.0292444 0.009 0.0287416 -0.0292444 0.0125" size="0.0042" />
+                <geom name="SQ4_UlnaFootHind_P_3_G_boss_1" class="col_leg" type="cylinder" fromto="0.040305923 -0.0190896779 0.009 0.040305923 -0.0190896779 0.0125" size="0.003" />
+                <geom name="SQ4_UlnaFootHind_P_3_shank_2" class="col_leg" type="capsule" fromto="0.0287416 -0.0292444 0.01075 0.040305923 -0.0190896779 0.01075" size="0.0036001752" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_3" class="col_foot" type="sphere" pos="-0.0200837922 -0.063113042 0.01075" size="0.00110000872" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_4" class="col_foot" type="capsule" fromto="0.0228857193 -0.0308690507 0.01075 0.0204183198 -0.031553363 0.01075" size="0.00190754104" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_5" class="col_foot" type="capsule" fromto="0.0204183198 -0.031553363 0.01075 0.0180196911 -0.0322032965 0.01075" size="0.00176409767" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_6" class="col_foot" type="capsule" fromto="0.0180196911 -0.0322032965 0.01075 0.0158720449 -0.0316856423 0.01075" size="0.00172604338" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_7" class="col_foot" type="capsule" fromto="0.0158720449 -0.0316856423 0.01075 0.013840187 -0.0307186968 0.01075" size="0.00169291493" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_8" class="col_foot" type="capsule" fromto="0.013840187 -0.0307186968 0.01075 0.0115019912 -0.0298615641 0.01075" size="0.00165703374" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_9" class="col_foot" type="capsule" fromto="0.0115019912 -0.0298615641 0.01075 0.00947778747 -0.0293192819 0.01075" size="0.00162484005" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_10" class="col_foot" type="capsule" fromto="0.00947778747 -0.0293192819 0.01075 0.00748228314 -0.0289545499 0.01075" size="0.00159679304" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_11" class="col_foot" type="capsule" fromto="0.00748228314 -0.0289545499 0.01075 0.00537619672 -0.0287431126 0.01075" size="0.00156169275" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_12" class="col_foot" type="capsule" fromto="0.00537619672 -0.0287431126 0.01075 0.00299043888 -0.0287153545 0.01075" size="0.00152456054" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_13" class="col_foot" type="capsule" fromto="0.00299043888 -0.0287153545 0.01075 0.000548863904 -0.0289186292 0.01075" size="0.00148542371" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_14" class="col_foot" type="capsule" fromto="0.000548863904 -0.0289186292 0.01075 -0.00157024511 -0.0292887101 0.01075" size="0.00144970846" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_15" class="col_foot" type="capsule" fromto="-0.00157024511 -0.0292887101 0.01075 -0.00352412803 -0.0297973381 0.01075" size="0.00141621464" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_16" class="col_foot" type="capsule" fromto="-0.00352412803 -0.0297973381 0.01075 -0.00546637481 -0.0304734197 0.01075" size="0.00137917179" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_17" class="col_foot" type="capsule" fromto="-0.00546637481 -0.0304734197 0.01075 -0.00748667888 -0.0313705219 0.01075" size="0.0013404631" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_18" class="col_foot" type="capsule" fromto="-0.00748667888 -0.0313705219 0.01075 -0.0094575835 -0.0324608942 0.01075" size="0.00129699905" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_19" class="col_foot" type="capsule" fromto="-0.0094575835 -0.0324608942 0.01075 -0.0113083014 -0.033707673 0.01075" size="0.00125546887" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_20" class="col_foot" type="capsule" fromto="-0.0113083014 -0.033707673 0.01075 -0.012976509 -0.0350537888 0.01075" size="0.00121471221" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_21" class="col_foot" type="capsule" fromto="-0.012976509 -0.0350537888 0.01075 -0.0144693465 -0.036475403 0.01075" size="0.0011738306" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_22" class="col_foot" type="capsule" fromto="-0.0144693465 -0.036475403 0.01075 -0.0158835428 -0.038061712 0.01075" size="0.00112878341" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_23" class="col_foot" type="capsule" fromto="-0.0158835428 -0.038061712 0.01075 -0.017190132 -0.0398034505 0.01075" size="0.0010997477" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_24" class="col_foot" type="capsule" fromto="-0.017190132 -0.0398034505 0.01075 -0.0183296398 -0.0416253019 0.01075" size="0.00109600769" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_25" class="col_foot" type="capsule" fromto="-0.0183296398 -0.0416253019 0.01075 -0.0193469944 -0.04361272 0.01075" size="0.00109646829" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_26" class="col_foot" type="capsule" fromto="-0.0193469944 -0.04361272 0.01075 -0.0201147812 -0.0454813644 0.01075" size="0.00109910956" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_27" class="col_foot" type="capsule" fromto="-0.0201147812 -0.0454813644 0.01075 -0.0207827233 -0.0475842754 0.01075" size="0.00109861206" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_28" class="col_foot" type="capsule" fromto="-0.0207827233 -0.0475842754 0.01075 -0.0212533198 -0.0496662096 0.01075" size="0.00109951125" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_29" class="col_foot" type="capsule" fromto="-0.0212533198 -0.0496662096 0.01075 -0.0215724502 -0.0520473325 0.01075" size="0.00109965859" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_30" class="col_foot" type="capsule" fromto="-0.0215724502 -0.0520473325 0.01075 -0.0216676882 -0.0541020923 0.01075" size="0.00109974062" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_31" class="col_foot" type="capsule" fromto="-0.0216676882 -0.0541020923 0.01075 -0.0215655089 -0.0565385515 0.01075" size="0.00109970607" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_32" class="col_foot" type="capsule" fromto="-0.0215655089 -0.0565385515 0.01075 -0.021299381 -0.0585782912 0.01075" size="0.00109975824" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_33" class="col_foot" type="capsule" fromto="-0.021299381 -0.0585782912 0.01075 -0.0207959924 -0.0608727278 0.01075" size="0.00109964161" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_34" class="col_foot" type="capsule" fromto="-0.0207959924 -0.0608727278 0.01075 -0.0206391323 -0.0614318692 0.01075" size="0.00109964161" />
+                <geom name="SQ4_UlnaFootHind_P_3_foot_35" class="col_foot" type="capsule" fromto="-0.0206391323 -0.0614318692 0.01075 -0.0200837922 -0.063113042 0.01075" size="0.00109974538" />
+                <geom name="SQ4_UlnaFootHind_P_3_geom" type="mesh" mesh="SQ4_UlnaFootHind_P_3" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="0.012877662 -0.0317140327 0.0110044829" quat="0.196198521 0.000142569149 -0.000644754525 -0.980563973" mass="0.00128738658" diaginertia="3.83298604e-08 7.12152143e-07 7.47182847e-07" />
+                <body name="692ZZ_Ball_Bearing_76" pos="0.0287416 -0.0292444 0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_76_geom" type="mesh" mesh="692ZZ_Ball_Bearing_76" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="7.86529027e-08 0 0 -1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="M2_Tapping_Screw_6mm_168" pos="0.040305923 -0.0190896779 0.0055" quat="0.707106781 -0.707106781 0 0">
+                  <geom name="M2_Tapping_Screw_6mm_168_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_168" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="0 -0.00149427143 1.19642074e-13" quat="3.82573235e-06 3.82573235e-06 0.707106781 -0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+                </body>
+                <site name="HR_foot" class="sensor_site" type="sphere" size="0.0015" pos="-0.0200837803 -0.0642130507 0.01075" />
+                <site name="HR_foot_zone" class="sensor_site" type="box" pos="0.00101291576 -0.0456972353 0.01075" size="0.0242803446 0.0190158154 0.00240754104" rgba="0.2 0.9 0.3 0.15" />
+              </body>
+            </body>
+            <body name="SQ3_KneePushrod_P_4" pos="0.00594941968 0.00624134184 0" quat="0.981750198 0 0 -0.190175048">
+              <joint name="HR_BRG_C_kneerod" type="hinge" pos="0.019084706 -0.012235823 0.006" axis="0 0 1" class="bearing" />
+              <geom name="SQ3_KneePushrod_P_4_geom" type="mesh" mesh="SQ3_KneePushrod_P_4" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="0.00810790131 -0.0257815849 0.00649999973" quat="0.333980966 -0.000608538307 -0.00170275991 0.942578084" mass="0.00073440113" diaginertia="1.04741532e-07 3.47527098e-09 1.06337344e-07" />
+              <body name="692ZZ_Ball_Bearing_74" pos="0.019084706 -0.012235823 0.006" quat="0.808914394 0 0 -0.587926443">
+                <geom name="692ZZ_Ball_Bearing_74_geom" type="mesh" mesh="692ZZ_Ball_Bearing_74" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.68793884e-14 0 0" quat="0 0 0 -1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="692ZZ_Ball_Bearing_75" pos="-0.00286915409 -0.039327241 0.007" quat="0.808914394 0 0 -0.587926443">
+                <geom name="692ZZ_Ball_Bearing_75_geom" type="mesh" mesh="692ZZ_Ball_Bearing_75" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.68782001e-14 0 0" quat="0 0 0 -1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+            </body>
+            <body name="M2_Tapping_Screw_6mm_162" pos="0.0145203014 0.00363926159 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_162_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_162" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19641494e-13" quat="0.50000008 -0.50000008 0.49999992 0.49999992" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_164" pos="0.00497969864 -0.00363926159 0.003" quat="0.707106781 0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_164_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_164" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19641456e-13" quat="0.500000001 -0.500000001 0.499999999 0.499999999" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_166" pos="0.00975 0 0.0075" quat="0.482489311 0.482489311 -0.516917852 -0.516917852">
+              <geom name="M2_Tapping_Screw_6mm_166_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_166" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.1964287e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_167" pos="0.019084706 -0.012235823 0.0075" quat="0.482489311 0.482489311 -0.516917852 -0.516917852">
+              <geom name="M2_Tapping_Screw_6mm_167_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_167" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="XL330_M077_T_7" pos="-0.0305 0 -0.0199" quat="0 0.707106781 -0.707106781 0">
+          <geom name="XL330_M077_T_7_geom" type="mesh" mesh="XL330_M077_T_7" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.188445939 0.681629936 -0.670995183 -0.222787394" mass="0.0180000049" diaginertia="1.12848864e-06 2.25804768e-06 2.25629402e-06" />
+          <body name="SQ3_ShoulderCrank_N_3" pos="0 0.00975 0.0065" quat="0 0.707106781 0.707106781 0">
+            <joint name="FL_SERVO_shoulder_B" type="hinge" pos="-0.00975 0 0.00145" axis="0 0 -1" class="xl330" range="-1.76313161 0.331263491" />
+            <geom name="SQ3_ShoulderCrank_N_3_geom" type="mesh" mesh="SQ3_ShoulderCrank_N_3" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="-0.011255037 -0.00185720821 -0.00387550802" quat="0.3324218 -0.032147109 -0.0907205349 0.938206851" mass="0.00151998324" diaginertia="6.49173989e-08 2.50864635e-08 7.613055e-08" />
+            <body name="M2_Tapping_Screw_6mm_153" pos="-0.0144115574 0.00377754977 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_153_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_153" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642629e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_155" pos="-0.00508844256 -0.00377754977 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_155_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_155" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642629e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_161" pos="-0.0197730987 -0.0123686657 -0.012" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_161_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_161" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="XL330_M077_T_8" pos="0.0305 0 -0.0199" quat="0 0.707106781 0.707106781 0">
+          <geom name="XL330_M077_T_8_geom" type="mesh" mesh="XL330_M077_T_8" class="visual" rgba="0.12 0.12 0.13 1" />
+          <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.222787394 -0.670995183 -0.681629936 0.188445939" mass="0.0180000049" diaginertia="1.12848864e-06 2.25804768e-06 2.25629402e-06" />
+          <body name="SQ3_ElbowCrank_N_4" pos="0.00972688617 -0.000670958544 0.0065" quat="0 0.034428541 0.999407162 0">
+            <joint name="HL_SERVO_elbow_A" type="hinge" pos="0.00975 0 0.00145" axis="0 0 -1" class="xl330" />
+            <geom name="SQ3_ElbowCrank_N_4_geom" type="mesh" mesh="SQ3_ElbowCrank_N_4" class="visual" rgba="0.78 0.78 0.76 1" />
+            <inertial pos="0.0112597295 -0.00197882631 -0.00200740718" quat="0.443529735 0.000590880414 -0.00029152591 0.896259416" mass="0.00101810385" diaginertia="1.57801476e-08 4.54876411e-08 5.86629661e-08" />
+            <body name="SQ3_Humerus_N_4" pos="0.000705247707 0.00364073563 0" quat="0.981750198 0 0 -0.190175048">
+              <joint name="HL_BRG_A_humerus" type="hinge" pos="0.00975 0 -0.006" axis="0 0 -1" class="bearing" />
+              <geom name="SQ3_Humerus_N_4_A_boss_0" class="col_leg" type="cylinder" fromto="0.00975 0 -0.0085 0.00975 0 -0.005" size="0.0042" />
+              <geom name="SQ3_Humerus_N_4_D_boss_1" class="col_leg" type="cylinder" fromto="-0.000273098715 -0.0123686657 -0.0085 -0.000273098715 -0.0123686657 -0.005" size="0.003" />
+              <geom name="SQ3_Humerus_N_4_F_boss_2" class="col_leg" type="cylinder" fromto="-0.0122038601 -0.027091418 -0.0085 -0.0122038601 -0.027091418 -0.005" size="0.003" />
+              <geom name="SQ3_Humerus_N_4_humerus_AD_3" class="col_leg" type="capsule" fromto="0.00975 0 -0.00675 -0.000273098715 -0.0123686657 -0.00675" size="0.00242364352" />
+              <geom name="SQ3_Humerus_N_4_humerus_DF_4" class="col_leg" type="capsule" fromto="-0.000273098715 -0.0123686657 -0.00675 -0.0122038601 -0.027091418 -0.00675" size="0.00250194705" />
+              <geom name="SQ3_Humerus_N_4_geom" type="mesh" mesh="SQ3_Humerus_N_4" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="-0.00146313638 -0.013837119 -0.00652592182" quat="0.333967771 0.000177411832 0.000529360892 0.942584329" mass="0.000788886874" diaginertia="1.05763409e-07 3.30718947e-09 1.07013094e-07" />
+              <body name="SQ3_HipPushrod_N_4" pos="0.0115758364 -0.00881040598 0" quat="0.808914394 0 0 -0.587926443">
+                <joint name="HL_BRG_D_hiprod" type="hinge" pos="-0.000273098715 -0.0123686657 -0.0105" axis="0 0 -1" class="bearing" />
+                <geom name="SQ3_HipPushrod_N_4_geom" type="mesh" mesh="SQ3_HipPushrod_N_4" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="-0.0100231011 -0.0123685744 -0.0110512077" quat="3.39098177e-07 3.5051e-08 -2.09445037e-06 1" mass="0.000416632795" diaginertia="2.26776439e-09 2.44480483e-08 2.56504538e-08" />
+                <body name="692ZZ_Ball_Bearing_83" pos="-0.0197730987 -0.0123686657 -0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_83_geom" type="mesh" mesh="692ZZ_Ball_Bearing_83" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="692ZZ_Ball_Bearing_84" pos="-0.000273098715 -0.0123686657 -0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_84_geom" type="mesh" mesh="692ZZ_Ball_Bearing_84" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+              </body>
+              <body name="692ZZ_Ball_Bearing_79" pos="0.00975 0 -0.006" quat="0.808914394 0 0 -0.587926443">
+                <geom name="692ZZ_Ball_Bearing_79_geom" type="mesh" mesh="692ZZ_Ball_Bearing_79" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.6877168e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_179" pos="-0.0122038601 -0.027091418 -0.012" quat="0.571988854 -0.571988854 0.415726775 -0.415726775">
+                <geom name="M2_Tapping_Screw_6mm_179_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_179" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="M2_Tapping_Screw_6mm_180" pos="-0.000273098715 -0.0123686657 -0.012" quat="0.571988854 -0.571988854 0.415726775 -0.415726775">
+                <geom name="M2_Tapping_Screw_6mm_180_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_180" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+              </body>
+              <body name="SQ4_UlnaFootHind_N_3" pos="0.00674066281 0.00927366905 0" quat="0.808911213 0 0 -0.58793082">
+                <joint name="HL_BRG_F_ulna" type="hinge" pos="0.0287416 -0.0292444 -0.00875" axis="0 0 -1" class="bearing" />
+                <geom name="SQ4_UlnaFootHind_N_3_knee_F_boss_0" class="col_leg" type="cylinder" fromto="0.0287416 -0.0292444 -0.0125 0.0287416 -0.0292444 -0.009" size="0.0042" />
+                <geom name="SQ4_UlnaFootHind_N_3_G_boss_1" class="col_leg" type="cylinder" fromto="0.040305923 -0.0190896779 -0.0125 0.040305923 -0.0190896779 -0.009" size="0.003" />
+                <geom name="SQ4_UlnaFootHind_N_3_shank_2" class="col_leg" type="capsule" fromto="0.0287416 -0.0292444 -0.01075 0.040305923 -0.0190896779 -0.01075" size="0.0036001752" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_3" class="col_foot" type="sphere" pos="-0.0200837922 -0.063113042 -0.01075" size="0.00110000872" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_4" class="col_foot" type="capsule" fromto="0.0228857193 -0.0308690507 -0.01075 0.0204183198 -0.031553363 -0.01075" size="0.00190754104" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_5" class="col_foot" type="capsule" fromto="0.0204183198 -0.031553363 -0.01075 0.0180196911 -0.0322032965 -0.01075" size="0.00176409767" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_6" class="col_foot" type="capsule" fromto="0.0180196911 -0.0322032965 -0.01075 0.0158720449 -0.0316856423 -0.01075" size="0.00172604338" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_7" class="col_foot" type="capsule" fromto="0.0158720449 -0.0316856423 -0.01075 0.013840187 -0.0307186968 -0.01075" size="0.00169291493" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_8" class="col_foot" type="capsule" fromto="0.013840187 -0.0307186968 -0.01075 0.0115019912 -0.0298615641 -0.01075" size="0.00165703374" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_9" class="col_foot" type="capsule" fromto="0.0115019912 -0.0298615641 -0.01075 0.00947778747 -0.0293192819 -0.01075" size="0.00162484005" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_10" class="col_foot" type="capsule" fromto="0.00947778747 -0.0293192819 -0.01075 0.00748228314 -0.0289545499 -0.01075" size="0.00159679304" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_11" class="col_foot" type="capsule" fromto="0.00748228314 -0.0289545499 -0.01075 0.00537619672 -0.0287431126 -0.01075" size="0.00156169275" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_12" class="col_foot" type="capsule" fromto="0.00537619672 -0.0287431126 -0.01075 0.00299043888 -0.0287153545 -0.01075" size="0.00152456054" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_13" class="col_foot" type="capsule" fromto="0.00299043888 -0.0287153545 -0.01075 0.000548863904 -0.0289186292 -0.01075" size="0.00148542371" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_14" class="col_foot" type="capsule" fromto="0.000548863904 -0.0289186292 -0.01075 -0.00157024511 -0.0292887101 -0.01075" size="0.00144970846" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_15" class="col_foot" type="capsule" fromto="-0.00157024511 -0.0292887101 -0.01075 -0.00352412803 -0.0297973381 -0.01075" size="0.00141621464" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_16" class="col_foot" type="capsule" fromto="-0.00352412803 -0.0297973381 -0.01075 -0.00546637481 -0.0304734197 -0.01075" size="0.00137917179" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_17" class="col_foot" type="capsule" fromto="-0.00546637481 -0.0304734197 -0.01075 -0.00748667888 -0.0313705219 -0.01075" size="0.0013404631" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_18" class="col_foot" type="capsule" fromto="-0.00748667888 -0.0313705219 -0.01075 -0.0094575835 -0.0324608942 -0.01075" size="0.00129699905" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_19" class="col_foot" type="capsule" fromto="-0.0094575835 -0.0324608942 -0.01075 -0.0113083014 -0.033707673 -0.01075" size="0.00125546887" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_20" class="col_foot" type="capsule" fromto="-0.0113083014 -0.033707673 -0.01075 -0.012976509 -0.0350537888 -0.01075" size="0.00121471221" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_21" class="col_foot" type="capsule" fromto="-0.012976509 -0.0350537888 -0.01075 -0.0144693465 -0.036475403 -0.01075" size="0.0011738306" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_22" class="col_foot" type="capsule" fromto="-0.0144693465 -0.036475403 -0.01075 -0.0158835428 -0.038061712 -0.01075" size="0.00112878341" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_23" class="col_foot" type="capsule" fromto="-0.0158835428 -0.038061712 -0.01075 -0.017190132 -0.0398034505 -0.01075" size="0.0010997477" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_24" class="col_foot" type="capsule" fromto="-0.017190132 -0.0398034505 -0.01075 -0.0183296398 -0.0416253019 -0.01075" size="0.00109600769" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_25" class="col_foot" type="capsule" fromto="-0.0183296398 -0.0416253019 -0.01075 -0.0193469944 -0.04361272 -0.01075" size="0.00109646829" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_26" class="col_foot" type="capsule" fromto="-0.0193469944 -0.04361272 -0.01075 -0.0201147812 -0.0454813644 -0.01075" size="0.00109910956" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_27" class="col_foot" type="capsule" fromto="-0.0201147812 -0.0454813644 -0.01075 -0.0207827233 -0.0475842754 -0.01075" size="0.00109861206" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_28" class="col_foot" type="capsule" fromto="-0.0207827233 -0.0475842754 -0.01075 -0.0212533198 -0.0496662096 -0.01075" size="0.00109951125" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_29" class="col_foot" type="capsule" fromto="-0.0212533198 -0.0496662096 -0.01075 -0.0215724502 -0.0520473325 -0.01075" size="0.00109965859" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_30" class="col_foot" type="capsule" fromto="-0.0215724502 -0.0520473325 -0.01075 -0.0216676882 -0.0541020923 -0.01075" size="0.00109974062" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_31" class="col_foot" type="capsule" fromto="-0.0216676882 -0.0541020923 -0.01075 -0.0215655089 -0.0565385515 -0.01075" size="0.00109970607" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_32" class="col_foot" type="capsule" fromto="-0.0215655089 -0.0565385515 -0.01075 -0.021299381 -0.0585782912 -0.01075" size="0.00109975824" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_33" class="col_foot" type="capsule" fromto="-0.021299381 -0.0585782912 -0.01075 -0.0207959924 -0.0608727278 -0.01075" size="0.00109964161" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_34" class="col_foot" type="capsule" fromto="-0.0207959924 -0.0608727278 -0.01075 -0.0206391323 -0.0614318692 -0.01075" size="0.00109964161" />
+                <geom name="SQ4_UlnaFootHind_N_3_foot_35" class="col_foot" type="capsule" fromto="-0.0206391323 -0.0614318692 -0.01075 -0.0200837922 -0.063113042 -0.01075" size="0.00109974538" />
+                <geom name="SQ4_UlnaFootHind_N_3_geom" type="mesh" mesh="SQ4_UlnaFootHind_N_3" class="visual" rgba="0.78 0.78 0.76 1" />
+                <inertial pos="0.0128776525 -0.0317139815 -0.0110044847" quat="0.196199336 -0.000142342401 0.000643681419 -0.98056381" mass="0.00128739114" diaginertia="3.83326782e-08 7.12152836e-07 7.47186342e-07" />
+                <body name="692ZZ_Ball_Bearing_82" pos="0.0287416 -0.0292444 -0.0105" quat="1 0 0 0">
+                  <geom name="692ZZ_Ball_Bearing_82_geom" type="mesh" mesh="692ZZ_Ball_Bearing_82" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="-3.6877168e-14 0 0" quat="7.86529027e-08 0 0 -1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+                </body>
+                <body name="M2_Tapping_Screw_6mm_178" pos="0.040305923 -0.0190896779 -0.0055" quat="0.707106781 0.707106781 0 0">
+                  <geom name="M2_Tapping_Screw_6mm_178_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_178" class="visual" rgba="0.62 0.63 0.66 1" />
+                  <inertial pos="0 -0.00149427143 1.19642074e-13" quat="3.82573235e-06 -3.82573235e-06 -0.707106781 -0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+                </body>
+                <site name="HL_foot" class="sensor_site" type="sphere" size="0.0015" pos="-0.0200837803 -0.0642130507 -0.01075" />
+                <site name="HL_foot_zone" class="sensor_site" type="box" pos="0.00101291576 -0.0456972353 -0.01075" size="0.0242803446 0.0190158154 0.00240754104" rgba="0.2 0.9 0.3 0.15" />
+              </body>
+            </body>
+            <body name="SQ3_KneePushrod_N_4" pos="0.00594941968 0.00624134184 0" quat="0.981750198 0 0 -0.190175048">
+              <joint name="HL_BRG_C_kneerod" type="hinge" pos="0.019084706 -0.012235823 -0.006" axis="0 0 -1" class="bearing" />
+              <geom name="SQ3_KneePushrod_N_4_geom" type="mesh" mesh="SQ3_KneePushrod_N_4" class="visual" rgba="0.78 0.78 0.76 1" />
+              <inertial pos="0.00810785704 -0.0257814909 -0.00650000032" quat="0.333968577 0.000607289772 0.0017029538 0.942582474" mass="0.000734401311" diaginertia="1.04746672e-07 3.49586475e-09 1.06363074e-07" />
+              <body name="692ZZ_Ball_Bearing_80" pos="0.019084706 -0.012235823 -0.006" quat="0.808914394 0 0 -0.587926443">
+                <geom name="692ZZ_Ball_Bearing_80_geom" type="mesh" mesh="692ZZ_Ball_Bearing_80" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.68793884e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+              <body name="692ZZ_Ball_Bearing_81" pos="-0.00286915409 -0.039327241 -0.007" quat="0.808914394 0 0 -0.587926443">
+                <geom name="692ZZ_Ball_Bearing_81_geom" type="mesh" mesh="692ZZ_Ball_Bearing_81" class="visual" rgba="0.62 0.63 0.66 1" />
+                <inertial pos="-3.68782001e-14 0 0" quat="0 0 0 1" mass="0.000552417652" diaginertia="1.76227809e-09 1.76227807e-09 2.79168208e-09" />
+              </body>
+            </body>
+            <body name="M2_Tapping_Screw_6mm_172" pos="0.0145203014 0.00363926159 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_172_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_172" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19641494e-13" quat="0.500000035 0.500000035 -0.499999965 0.499999965" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_174" pos="0.00497969864 -0.00363926159 -0.003" quat="0.707106781 -0.707106781 0 0">
+              <geom name="M2_Tapping_Screw_6mm_174_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_174" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19641494e-13" quat="0.500000001 0.500000001 -0.499999999 0.499999999" mass="0.000230338036" diaginertia="1.26979056e-09 1.26979054e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_176" pos="0.00975 0 -0.0075" quat="0.482489311 -0.482489311 0.516917852 -0.516917852">
+              <geom name="M2_Tapping_Screw_6mm_176_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_176" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.1964287e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+            <body name="M2_Tapping_Screw_6mm_177" pos="0.019084706 -0.012235823 -0.0075" quat="0.482489311 -0.482489311 0.516917852 -0.516917852">
+              <geom name="M2_Tapping_Screw_6mm_177_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_177" class="visual" rgba="0.62 0.63 0.66 1" />
+              <inertial pos="0 -0.00149427143 1.19642074e-13" quat="0 0 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+            </body>
+          </body>
+        </body>
+        <body name="M2_Tapping_Screw_8mm_2" pos="0.0375 0.012 0.0038" quat="0.707106781 0.707106781 0 0">
+          <geom name="M2_Tapping_Screw_8mm_2_geom" type="mesh" mesh="M2_Tapping_Screw_8mm_2" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00240320582 1.33303988e-13" quat="0.707106781 -0.707106781 0 0" mass="0.000276268851" diaginertia="2.44057865e-09 2.44057867e-09 2.25205442e-10" />
+        </body>
+        <body name="M2_Tapping_Screw_8mm_3" pos="0.004 -0.007 0.0038" quat="0.707106781 0.707106781 0 0">
+          <geom name="M2_Tapping_Screw_8mm_3_geom" type="mesh" mesh="M2_Tapping_Screw_8mm_3" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00240320582 1.33305098e-13" quat="0.707106781 -0.707106781 0 0" mass="0.000276268851" diaginertia="2.44057865e-09 2.44057867e-09 2.25205442e-10" />
+        </body>
+        <body name="Batt_Clip_keystone-PN1087-1_2" pos="-0.0172173096 0.0172224 0.001518" quat="2.46885013e-15 2.46885013e-15 0.707106781 -0.707106781">
+          <geom name="Batt_Clip_keystone-PN1087-1_2_geom" type="mesh" mesh="Batt_Clip_keystone-PN1087-1_2" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="-0.000217760904 0.0108842004 5.80444258e-14" quat="0.0013517063 -0.00113591641 0.707105947 -0.707105411" mass="0.0002253716" diaginertia="4.84482826e-09 4.14127259e-09 7.21459403e-10" />
+        </body>
+        <body name="Batt_Clip_keystone-PN1017-1_2" pos="0.0377704904 0.0172224 0.001518" quat="0.707106781 -0.707106781 0 -4.93770026e-15">
+          <geom name="Batt_Clip_keystone-PN1017-1_2_geom" type="mesh" mesh="Batt_Clip_keystone-PN1017-1_2" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="-0.00118831218 0.0122789636 1.00151818e-08" quat="0.705950191 0.705966967 0.0401195484 0.0404399699" mass="0.000352969369" diaginertia="7.25431382e-09 6.75506593e-09 1.80489027e-09" />
+        </body>
+        <body name="Batt_KeepPower_14500_P1450C2_2" pos="0.0102765904 0.0172224 -0.0099748" quat="3.49148134e-15 0 1 0">
+          <geom name="Batt_KeepPower_14500_P1450C2_2_geom" type="mesh" mesh="Batt_KeepPower_14500_P1450C2_2" class="visual" rgba="0.15 0.30 0.75 1" />
+          <inertial pos="8.58957028e-05 0 0" quat="3.49148134e-15 0 -1 0" mass="0.025" diaginertia="6.40499869e-07 5.77055162e-06 5.77055162e-06" />
+        </body>
+        <body name="M2_Tapping_Screw_6mm_30" pos="0.018005 0.022 -0.0018" quat="2.46885013e-15 2.46885013e-15 0.707106781 -0.707106781">
+          <geom name="M2_Tapping_Screw_6mm_30_geom" type="mesh" mesh="M2_Tapping_Screw_6mm_30" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00149427143 1.1964285e-13" quat="2.46885013e-15 -2.46885013e-15 -0.707106781 0.707106781" mass="0.000230338036" diaginertia="1.26979054e-09 1.26979056e-09 2.03819482e-10" />
+        </body>
+        <body name="M2_Tapping_Screw_8mm_4" pos="-0.004 -0.007 -0.0038" quat="2.46885013e-15 2.46885013e-15 0.707106781 -0.707106781">
+          <geom name="M2_Tapping_Screw_8mm_4_geom" type="mesh" mesh="M2_Tapping_Screw_8mm_4" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00240320582 1.33305098e-13" quat="2.46885013e-15 -2.46885013e-15 -0.707106781 0.707106781" mass="0.000276268851" diaginertia="2.44057865e-09 2.44057867e-09 2.25205442e-10" />
+        </body>
+        <body name="M2_Tapping_Screw_8mm_5" pos="-0.0375 0.012 -0.0038" quat="2.46885013e-15 2.46885013e-15 0.707106781 -0.707106781">
+          <geom name="M2_Tapping_Screw_8mm_5_geom" type="mesh" mesh="M2_Tapping_Screw_8mm_5" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00240320582 1.33303988e-13" quat="2.46885013e-15 -2.46885013e-15 -0.707106781 0.707106781" mass="0.000276268851" diaginertia="2.44057865e-09 2.44057867e-09 2.25205442e-10" />
+        </body>
+        <body name="M2_Tapping_Screw_8mm_6" pos="-0.0575 0.00125 -0.0038" quat="2.46885013e-15 2.46885013e-15 0.707106781 -0.707106781">
+          <geom name="M2_Tapping_Screw_8mm_6_geom" type="mesh" mesh="M2_Tapping_Screw_8mm_6" class="visual" rgba="0.62 0.63 0.66 1" />
+          <inertial pos="0 -0.00240320582 1.33304543e-13" quat="2.46885013e-15 -2.46885013e-15 -0.707106781 0.707106781" mass="0.000276268851" diaginertia="2.44057865e-09 2.44057867e-09 2.25205442e-10" />
+        </body>
+        <body name="RatHead_Neck_Clamp_1" pos="0 0.0146 0" quat="0 0 0 1">
+          <geom name="RatHead_Neck_Clamp_1_geom" type="mesh" mesh="RatHead_Neck_Clamp_1" class="visual" rgba="0.78 0.78 0.76 1" />
+          <inertial pos="0.074470478 -0.00259264938 -3.50949292e-07" quat="0.0736317231 0.000157981174 -1.91045533e-05 -0.997285488" mass="0.00146162754" diaginertia="4.41961351e-08 9.11201404e-08 6.08062035e-08" />
+          <body name="RatHead_Hardware_1" pos="0 0 0" quat="1 0 0 0">
+            <geom name="RatHead_Hardware_1_geom" type="mesh" mesh="RatHead_Hardware_1" class="visual" rgba="0.62 0.63 0.66 1" />
+            <inertial pos="0.0732151866 -0.00225112907 -0.000613984123" quat="0.0838311906 -0.137329274 -0.0103143591 -0.986917735" mass="0.00113270598" diaginertia="4.72895928e-08 7.07713718e-08 3.33329754e-08" />
+          </body>
+          <body name="XL330_M077_T_11" pos="0.078 0.0075 0" quat="0.5 0.5 -0.5 0.5">
+            <joint name="NECK_servo_yaw" type="hinge" pos="0 0 0.00505" axis="0 0 1" class="xl330" range="-1.15191731 1.15191731" />
+            <geom name="XL330_M077_T_11_geom" type="mesh" mesh="XL330_M077_T_11" class="visual" rgba="0.12 0.12 0.13 1" />
+            <inertial pos="2.55009475e-06 -0.00715431176 -0.00525160354" quat="0.316930767 0.631999721 0.615236551 0.348733749" mass="0.0180000049" diaginertia="1.12848864e-06 2.25629402e-06 2.25804768e-06" />
+            <body name="RatHead_Cap_v2_1" pos="0 0.078 -0.0071" quat="0.5 0.5 0.5 0.5">
+              <geom name="RatHead_Cap_v2_1_neck_servo_case_0" class="col_body" type="box" pos="-0.0855 0.00135 0" size="0.017 0.00925 0.01" />
+              <geom name="RatHead_Cap_v2_1_hull" class="col_body" type="mesh" mesh="RatHead_Cap_v2_1" />
+              <geom name="RatHead_Cap_v2_1_geom" type="mesh" mesh="RatHead_Cap_v2_1" class="visual" rgba="0.93 0.92 0.90 1" />
+              <inertial pos="-0.0870083931 -0.00768727858 -3.36708535e-05" quat="0.988053722 -0.00235455945 0.00143581925 -0.154085162" mass="0.00504283823" diaginertia="5.76642814e-07 1.43612022e-06 1.13402941e-06" />
+            </body>
+          </body>
+        </body>
+        <body name="Q8_Main_Frame_HeadMount_Belly_2" pos="0 0 0" quat="0 0 1 0">
+          <geom name="Q8_Main_Frame_HeadMount_Belly_2_geom" type="mesh" mesh="Q8_Main_Frame_HeadMount_Belly_2" class="visual" rgba="0.78 0.78 0.76 1" />
+          <inertial pos="-0.00296558697 0.00831592022 0.00436800245" quat="0.00047721199 -0.0106378798 -0.999807506 -0.0164790368" mass="0.00675866367" diaginertia="1.11759105e-06 1.03689576e-05 1.13589862e-05" />
+        </body>
+        <body name="RatTail_1" pos="0 0 0" quat="1 0 0 0">
+          <geom name="RatTail_1_geom" type="mesh" mesh="RatTail_1" class="visual" rgba="0.78 0.78 0.76 1" />
+          <inertial pos="0.0836424321 0.00920296009 -2.49917991e-07" quat="0.995922692 -8.29948242e-05 2.16375285e-05 -0.0902107725" mass="0.00410803718" diaginertia="2.03404295e-07 4.45135857e-06 4.51284381e-06" />
+          <body name="RatTail_Hardware_1" pos="0 0 0" quat="1 0 0 0">
+            <geom name="RatTail_Hardware_1_geom" type="mesh" mesh="RatTail_Hardware_1" class="visual" rgba="0.62 0.63 0.66 1" />
+            <inertial pos="0.068 0.0176 -7.67017219e-05" quat="1 0 0 0" mass="0.000746853841" diaginertia="3.70326045e-08 3.70326044e-08 9.00547614e-10" />
+          </body>
+        </body>
+      </frame>
+      <site name="imu" class="sensor_site" type="box" size="0.004 0.003 0.001" pos="8.3285e-05 -7.8708139e-05 -0.0086195052" quat="1 0 0 0" />
+    </body>
+  </worldbody>
+  <equality>
+    <connect name="FR_G_ulna_loop" class="loop" body1="SQ3_UlnaFoot_P_2" body2="SQ3_KneePushrod_P_3" anchor="-0.00286915409 -0.039327241 0.0085" />
+    <connect name="FR_E_hiprod_loop" class="loop" body1="SQ3_HipPushrod_P_3" body2="SQ3_ShoulderCrank_P_3" anchor="-0.0197730987 -0.0123686657 0.0085" />
+    <connect name="FL_G_ulna_loop" class="loop" body1="SQ3_UlnaFoot_N_2" body2="SQ3_KneePushrod_N_3" anchor="-0.00286915409 -0.039327241 -0.0085" />
+    <connect name="FL_E_hiprod_loop" class="loop" body1="SQ3_HipPushrod_N_3" body2="SQ3_ShoulderCrank_N_3" anchor="-0.0197730987 -0.0123686657 -0.0085" />
+    <connect name="HR_G_ulna_loop" class="loop" body1="SQ4_UlnaFootHind_P_3" body2="SQ3_KneePushrod_P_4" anchor="0.040305923 -0.0190896779 0.009" />
+    <connect name="HR_E_hiprod_loop" class="loop" body1="SQ3_HipPushrod_P_4" body2="SQ3_ShoulderCrank_P_4" anchor="-0.0197730987 -0.0123686657 0.0085" />
+    <connect name="HL_G_ulna_loop" class="loop" body1="SQ4_UlnaFootHind_N_3" body2="SQ3_KneePushrod_N_4" anchor="0.040305923 -0.0190896779 -0.009" />
+    <connect name="HL_E_hiprod_loop" class="loop" body1="SQ3_HipPushrod_N_4" body2="SQ3_ShoulderCrank_N_4" anchor="-0.0197730987 -0.0123686657 -0.0085" />
+  </equality>
+  <actuator>
+    <position name="FL_elbow_A" joint="FL_SERVO_elbow_A" class="xl330" />
+    <position name="FL_shoulder_B" joint="FL_SERVO_shoulder_B" class="xl330" ctrlrange="-1.76313161 0.331263491" />
+    <position name="FR_elbow_A" joint="FR_SERVO_elbow_A" class="xl330" />
+    <position name="FR_shoulder_B" joint="FR_SERVO_shoulder_B" class="xl330" ctrlrange="-0.331263491 1.76313161" />
+    <position name="HL_elbow_A" joint="HL_SERVO_elbow_A" class="xl330" />
+    <position name="HL_shoulder_B" joint="HL_SERVO_shoulder_B" class="xl330" ctrlrange="-0.506145483 1.58824962" />
+    <position name="HR_elbow_A" joint="HR_SERVO_elbow_A" class="xl330" />
+    <position name="HR_shoulder_B" joint="HR_SERVO_shoulder_B" class="xl330" ctrlrange="-1.58824962 0.506145483" />
+    <position name="NECK_yaw" joint="NECK_servo_yaw" class="xl330" ctrlrange="-1.09955743 1.09955743" />
+  </actuator>
+  <sensor>
+    <framequat name="imu_quat" objtype="site" objname="imu" />
+    <gyro name="imu_ang_vel" site="imu" />
+    <accelerometer name="imu_acc" site="imu" />
+    <velocimeter name="imu_lin_vel" site="imu" />
+    <subtreeangmom name="root_angmom" body="base" />
+    <jointpos name="q_FL_elbow_A" joint="FL_SERVO_elbow_A" />
+    <jointpos name="q_FL_shoulder_B" joint="FL_SERVO_shoulder_B" />
+    <jointpos name="q_FR_elbow_A" joint="FR_SERVO_elbow_A" />
+    <jointpos name="q_FR_shoulder_B" joint="FR_SERVO_shoulder_B" />
+    <jointpos name="q_HL_elbow_A" joint="HL_SERVO_elbow_A" />
+    <jointpos name="q_HL_shoulder_B" joint="HL_SERVO_shoulder_B" />
+    <jointpos name="q_HR_elbow_A" joint="HR_SERVO_elbow_A" />
+    <jointpos name="q_HR_shoulder_B" joint="HR_SERVO_shoulder_B" />
+    <jointpos name="q_NECK_yaw" joint="NECK_servo_yaw" />
+    <jointvel name="dq_FL_elbow_A" joint="FL_SERVO_elbow_A" />
+    <jointvel name="dq_FL_shoulder_B" joint="FL_SERVO_shoulder_B" />
+    <jointvel name="dq_FR_elbow_A" joint="FR_SERVO_elbow_A" />
+    <jointvel name="dq_FR_shoulder_B" joint="FR_SERVO_shoulder_B" />
+    <jointvel name="dq_HL_elbow_A" joint="HL_SERVO_elbow_A" />
+    <jointvel name="dq_HL_shoulder_B" joint="HL_SERVO_shoulder_B" />
+    <jointvel name="dq_HR_elbow_A" joint="HR_SERVO_elbow_A" />
+    <jointvel name="dq_HR_shoulder_B" joint="HR_SERVO_shoulder_B" />
+    <jointvel name="dq_NECK_yaw" joint="NECK_servo_yaw" />
+    <actuatorfrc name="tau_FL_elbow_A" actuator="FL_elbow_A" />
+    <actuatorfrc name="tau_FL_shoulder_B" actuator="FL_shoulder_B" />
+    <actuatorfrc name="tau_FR_elbow_A" actuator="FR_elbow_A" />
+    <actuatorfrc name="tau_FR_shoulder_B" actuator="FR_shoulder_B" />
+    <actuatorfrc name="tau_HL_elbow_A" actuator="HL_elbow_A" />
+    <actuatorfrc name="tau_HL_shoulder_B" actuator="HL_shoulder_B" />
+    <actuatorfrc name="tau_HR_elbow_A" actuator="HR_elbow_A" />
+    <actuatorfrc name="tau_HR_shoulder_B" actuator="HR_shoulder_B" />
+    <actuatorfrc name="tau_NECK_yaw" actuator="NECK_yaw" />
+    <touch name="FL_foot_touch" site="FL_foot_zone" />
+    <framepos name="FL_foot_pos" objtype="site" objname="FL_foot" />
+    <touch name="FR_foot_touch" site="FR_foot_zone" />
+    <framepos name="FR_foot_pos" objtype="site" objname="FR_foot" />
+    <touch name="HL_foot_touch" site="HL_foot_zone" />
+    <framepos name="HL_foot_pos" objtype="site" objname="HL_foot" />
+    <touch name="HR_foot_touch" site="HR_foot_zone" />
+    <framepos name="HR_foot_pos" objtype="site" objname="HR_foot" />
+  </sensor>
+  <tendon>
+    <fixed name="FL_knee" range="-0.751538778 1.22068328">
+      <joint joint="FL_SERVO_elbow_A" coef="-1" />
+      <joint joint="FL_SERVO_shoulder_B" coef="1" />
+    </fixed>
+    <fixed name="FR_knee" range="-0.751538778 1.22068328">
+      <joint joint="FR_SERVO_elbow_A" coef="1" />
+      <joint joint="FR_SERVO_shoulder_B" coef="-1" />
+    </fixed>
+    <fixed name="HL_knee" range="-1.13421967 0.838002385">
+      <joint joint="HL_SERVO_elbow_A" coef="-1" />
+      <joint joint="HL_SERVO_shoulder_B" coef="1" />
+    </fixed>
+    <fixed name="HR_knee" range="-1.13421967 0.838002385">
+      <joint joint="HR_SERVO_elbow_A" coef="1" />
+      <joint joint="HR_SERVO_shoulder_B" coef="-1" />
+    </fixed>
+  </tendon>
+  <keyframe>
+    <key name="home" qpos="0 0 0.0645125651 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" ctrl="0 0 0 0 0 0 0 0 0" />
+  </keyframe>
+</mujoco>

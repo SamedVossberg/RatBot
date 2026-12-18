@@ -15,6 +15,16 @@
   and every RAM value that was changed is restored. Only RAM items (torque,
   Goal PWM, profiles, goal position) of IDs 11-18 are ever written.
 
+  A probe normally starts from released legs. Started from a hold (the
+  symmetry calibration, jointTrim.h), every leg must already hold torque: the
+  host has driven them to the pose it wants swept from, so a left and a right
+  joint are swept with their partners at the same angle. After a clean sweep
+  and return those joints keep holding where they started; anything else
+  releases them as usual.
+
+  Positions are reported in model terms: the symmetry calibration's offset of
+  each leg joint (setOffsets) is taken off.
+
   The class is templated on the bus so the host tests can drive it against a
   simulated Dynamixel bus; on the robot it wraps Dynamixel2Arduino.
 */
@@ -64,7 +74,8 @@ enum Reason : uint16_t { NONE = 0, CONTACT = 1, OVERCURRENT = 2, BOUND = 3, HELD
 enum Status : uint16_t {
   OK = 0, REFUSED_BUSY = 1, REFUSED_REQUEST = 2, REFUSED_TORQUE = 3,
   REFUSED_FAULT = 4, SETUP_FAILED = 5, ABORT_FAULT = 6, ABORT_READ = 7,
-  ABORT_DEFLECTION = 8, ABORT_REQUEST = 9, ABORT_TIMEOUT = 10, RESTORE_FAILED = 11
+  ABORT_DEFLECTION = 8, ABORT_REQUEST = 9, ABORT_TIMEOUT = 10, RESTORE_FAILED = 11,
+  REFUSED_RELEASED = 12
 };
 
 inline uint16_t encode(int32_t value) {
@@ -87,9 +98,14 @@ class Prober {
 
   void requestAbort() { abortRequested = true; }
 
+  // The symmetry calibration's offset of each leg joint, in ticks: it comes off every position reported.
+  void setOffsets(const int32_t ticks[JOINTS]) { memcpy(offsets, ticks, JOINTS * sizeof(int32_t)); }
+
   // Reply layout: tag, servo count, then per servo ID 11..19
   // {flags (1 responding, 2 torque on, 4 hardware error), position+32768,
-  //  current+32768, hardware error status}. Read-only.
+  //  current+32768, hardware error status}, then from out[38] each servo's
+  // input voltage (0.1 V, 0 if unread): a servo whose supply dips latches an
+  // input-voltage error, and this shows which servos it reaches. Read-only.
   void telemetry(uint16_t out[100]) {
     memset(out, 0, 100 * sizeof(uint16_t));
     out[0] = TAG_TELEMETRY;
@@ -101,9 +117,11 @@ class Prober {
                 read(PRESENT_CURRENT, id, current) && read(HARDWARE_ERROR_STATUS, id, error);
       uint16_t* slot = out + 2 + i * 4;
       slot[0] = (ok ? 1 : 0) | (ok && torque ? 2 : 0) | (ok && error ? 4 : 0);
-      slot[1] = ok ? encode(position) : 0;
+      slot[1] = ok ? encode(position - offsets[i]) : 0;
       slot[2] = ok ? encode(current) : 0;
       slot[3] = ok ? static_cast<uint16_t>(error) : 0;
+      int32_t volts = 0;
+      out[2 + SERVOS * 4 + i] = ok && read(PRESENT_INPUT_VOLTAGE, id, volts) ? static_cast<uint16_t>(volts) : 0;
     }
   }
 
@@ -126,13 +144,15 @@ class Prober {
   }
 
   // excursion[i]: signed sweep bound in degrees for joint i (ID 11+i); 0 means
-  // the joint does not sweep. Blocking; returns the status also placed in out.
-  // Reply: tag, status, then per joint {flags (1 involved, 2 swept), reason,
-  // start+32768, stop+32768, peak |current| mA, peak partner deflection ticks}.
-  uint16_t run(const float excursion[JOINTS], int32_t pwm, uint16_t out[100]) {
+  // the joint does not sweep. fromHold: every leg holds torque and the sweep
+  // starts from that pose (see the top). Blocking; returns the status also
+  // placed in out. Reply: tag, status, then per joint {flags (1 involved,
+  // 2 swept), reason, start+32768, stop+32768, peak |current| mA, peak partner
+  // deflection ticks}.
+  uint16_t run(const float excursion[JOINTS], int32_t pwm, uint16_t out[100], bool fromHold = false) {
     float request[SLOTS] = {0};
     memcpy(request, excursion, JOINTS * sizeof(float));
-    return execute(request, pwm, false, out);
+    return execute(request, pwm, false, out, fromHold);
   }
 
   // The head on its own: sweep ID 19 by a signed bound to its contact and
@@ -183,10 +203,10 @@ class Prober {
   }
 
  private:
-  uint16_t execute(const float request[SLOTS], int32_t pwm, bool head, uint16_t out[100]) {
+  uint16_t execute(const float request[SLOTS], int32_t pwm, bool head, uint16_t out[100], bool fromHold = false) {
     abortRequested = false;
     memset(joints, 0, sizeof(joints));
-    uint16_t status = prepare(request, pwm, head);
+    uint16_t status = prepare(request, pwm, head, fromHold && !head);
     if (status == OK) status = sweep();
     uint16_t finish = settle(status == OK);
     if (status == OK && finish != OK) status = finish;
@@ -198,6 +218,7 @@ class Prober {
  private:
   struct Joint {
     bool involved, swept, done, saved, torqued;
+    bool held;                 // had torque on before the probe (a hold start)
     int8_t dir;
     uint8_t lagCycles, limitCycles;
     uint16_t reason;
@@ -209,6 +230,7 @@ class Prober {
   Bus& dxl;
   volatile bool abortRequested = false;
   Joint joints[SLOTS];
+  int32_t offsets[SLOTS] = {0};   // the head (slot 8) has none
   bool headChecked = false;     // the head passed moveHead's checks at headCheckedAt (ms)
   uint32_t headCheckedAt = 0;
   uint32_t headMs = UINT32_MAX; // the move time the head holds
@@ -238,7 +260,7 @@ class Prober {
     dxl.writeControlTableItem(GOAL_POSITION, FIRST_ID + joint, goal, IO_TIMEOUT);
   }
 
-  uint16_t prepare(const float excursion[SLOTS], int32_t pwm, bool head) {
+  uint16_t prepare(const float excursion[SLOTS], int32_t pwm, bool head, bool fromHold) {
     bool any = false;
     for (uint8_t i = 0; i < SLOTS; ++i) {
       float e = excursion[i];
@@ -250,14 +272,16 @@ class Prober {
     if (!any || pwm < PWM_MIN || pwm > PWM_MAX) return REFUSED_REQUEST;
 
     // Probing starts from released servos: no torque, no latched fault. A leg
-    // probe needs all eight legs released; a head probe only the head.
+    // probe needs all eight legs released; a head probe only the head. A hold
+    // start needs all eight legs holding instead.
     uint8_t first = head ? HEAD_SLOT : 0, last = head ? SLOTS : JOINTS;
     for (uint8_t i = first; i < last; ++i) {
       int32_t torque = 1, error = 1;
       if (!read(TORQUE_ENABLE, FIRST_ID + i, torque) ||
           !read(HARDWARE_ERROR_STATUS, FIRST_ID + i, error)) return REFUSED_FAULT;
       if (error != 0) return REFUSED_FAULT;
-      if (torque != 0) return REFUSED_TORQUE;
+      if (fromHold && torque == 0) return REFUSED_RELEASED;
+      if (!fromHold && torque != 0) return REFUSED_TORQUE;
     }
 
     // The host bounds each sweep for a partner held still. Sweeping both
@@ -270,6 +294,10 @@ class Prober {
       joints[i].involved = joints[i].swept = true;
       if (i != HEAD_SLOT) joints[partnerOf(i)].involved = true;
       joints[i].dir = excursion[i] > 0 ? 1 : -1;
+      if (fromHold) {
+        joints[i].held = true;
+        joints[partnerOf(i)].held = true;
+      }
       float magnitude = excursion[i] > 0 ? excursion[i] : -excursion[i];
       joints[i].bound = static_cast<int32_t>(magnitude * TICKS_PER_DEG + 0.5f);
     }
@@ -377,9 +405,11 @@ class Prober {
     if (reason == CONTACT || reason == OVERCURRENT) setGoal(joint, position - j.dir * BACKOFF);
   }
 
-  // Normal end: return to the start, then torque off. Abort: torque off now.
+  // Normal end: return to the start, then torque off, except on joints that
+  // held before a hold start and got back: they keep holding there. Abort:
+  // torque off now.
   uint16_t settle(bool returnToStart) {
-    bool anyTorqued = false;
+    bool anyTorqued = false, home = false;
     for (uint8_t i = 0; i < SLOTS; ++i) anyTorqued = anyTorqued || joints[i].torqued;
     if (anyTorqued && returnToStart) {
       for (uint8_t i = 0; i < SLOTS; ++i) {
@@ -393,7 +423,7 @@ class Prober {
       uint32_t began = millis();
       while (millis() - began < RETURN_MS + 1000 && !abortRequested) {
         delay(50);
-        bool home = true;
+        home = true;
         for (uint8_t i = 0; i < SLOTS; ++i) {
           if (!joints[i].torqued) continue;
           int32_t position;
@@ -405,19 +435,23 @@ class Prober {
       }
     }
     bool off = true;
-    bool released[SLOTS];
+    bool released[SLOTS], kept[SLOTS];
     for (uint8_t i = 0; i < SLOTS; ++i) {
-      released[i] = !joints[i].torqued || torqueOff(FIRST_ID + i);
-      off = off && released[i];
+      // Back on its start, a joint that held before keeps its torque: the
+      // output it is restored to below then holds it where it already is.
+      kept[i] = joints[i].torqued && joints[i].held && home && !abortRequested;
+      released[i] = !joints[i].torqued || (!kept[i] && torqueOff(FIRST_ID + i));
+      off = off && (released[i] || kept[i]);
     }
     // Restoring output and profiles on a servo that might still hold torque
     // could let it move at full output, so such a servo keeps the low probe
     // cap. Every confirmed-off servo is restored, so the robot is not left
-    // weak on healthy joints; the failure is still reported.
+    // weak on healthy joints; the failure is still reported. A kept joint sits
+    // within RETURN_TOLERANCE of its goal, so its output can come back.
     bool restored = off;
     for (uint8_t i = 0; i < SLOTS; ++i) {
       Joint& j = joints[i];
-      if (!j.saved || !released[i]) continue;
+      if (!j.saved || !(released[i] || kept[i])) continue;
       uint8_t id = FIRST_ID + i;
       restored = write(PROFILE_VELOCITY, id, j.oldVelocity) && restored;
       restored = write(PROFILE_ACCELERATION, id, j.oldAcceleration) && restored;
@@ -444,8 +478,8 @@ class Prober {
       uint16_t* slot = out + 2 + i * 6;
       slot[0] = (j.involved ? 1 : 0) | (j.swept ? 2 : 0);
       slot[1] = j.reason;
-      slot[2] = j.involved ? encode(j.start) : 0;
-      slot[3] = j.involved ? encode(j.stop) : 0;
+      slot[2] = j.involved ? encode(j.start - offsets[i]) : 0;
+      slot[3] = j.involved ? encode(j.stop - offsets[i]) : 0;
       slot[4] = static_cast<uint16_t>(j.peakCurrent > 65535 ? 65535 : j.peakCurrent);
       slot[5] = static_cast<uint16_t>(j.deflection > 65535 ? 65535 : j.deflection);
     }

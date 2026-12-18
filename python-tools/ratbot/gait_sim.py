@@ -3,8 +3,10 @@
 The frames go to the model's servo actuators exactly as the GUI sends them to
 the robot: the same joint angles (mapped as robot_view.Rig maps them), each
 reached over its move time with the servos' time-based profile, from a
-standing start. The model is model/rat_robot.xml with its validated solver
-settings (1 ms steps, noslip) on a floor like the simulation's scene.
+standing start. The model is model_resin/rat_robot.xml with its validated
+solver settings (1 ms steps, noslip) on a floor like the simulation's scene:
+the resin-feet model the learned, turning and get-up tables were made on, not
+the silicone one the 3D view shows (see model_resin/README.md).
 
 This is how REVERSE and TURN in squro_gait were chosen, and the learned gaits'
 recorded full-model speeds come out within 4 % here. Run it to check a gait
@@ -19,12 +21,21 @@ by a factor of two (robot/mujoco/README.md), so check both.
 
 import argparse
 import math
+import os
+import re
 import time
 
 from robot_view import LEGS, Rig, model_spec, profile_fraction
 
+MODEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'model_resin', 'rat_robot.xml')
+
 SETTLE_S = 1.4          # standing still before walking
-TAIL_LINKS = 6          # flexible tail: hinged links, two of the model's capsules each
+TAIL_LINKS = 6          # flexible tail: hinged links, a few of the model's capsules each
+
+
+def is_foot(model, geom):
+    """A geom of a foot's tip (a sock on the silicone model), the part meant to touch the floor."""
+    return re.fullmatch(r'.*_foot_\d+', model.geom(geom).name or '') is not None
 
 
 def flexible_tail(spec, ei):
@@ -32,10 +43,9 @@ def flexible_tail(spec, ei):
     each, bending stiffness ``ei`` (N m^2) like a rod, silicone mass, touching
     only the floor. The real tail is silicone round a wire: it bends under the
     robot's weight, so a rearing robot rests near the tail's root."""
-    import re
     import mujoco
     import numpy as np
-    m0 = model_spec().compile()          # geometry from a fresh copy: a spec compiled twice is altered
+    m0 = model_spec(MODEL_FILE).compile()    # geometry from a fresh copy: a spec compiled twice is altered
     base = m0.body('base').id
     caps = []
     for g in range(m0.ngeom):
@@ -45,7 +55,7 @@ def flexible_tail(spec, ei):
             mujoco.mju_quat2Mat(rot, m0.geom_quat[g])
             half = rot.reshape(3, 3)[:, 2] * m0.geom_size[g, 1]
             ends = sorted((m0.geom_pos[g] - half, m0.geom_pos[g] + half), key=np.linalg.norm)
-            caps.append((name, ends[0], ends[1], m0.geom_size[g, 0]))
+            caps.append((name, ends[0], ends[1], m0.geom_size[g, 0], m0.geom_friction[g], m0.geom_priority[g]))
     caps.sort(key=lambda c: -c[1][0])    # from the root backwards
     for name, *_ in caps:
         spec.delete(spec.geom(name))
@@ -63,10 +73,10 @@ def flexible_tail(spec, ei):
             link.add_joint(name=f'tail_{joint}_{i // per}', type=mujoco.mjtJoint.mjJNT_HINGE, axis=axis,
                            stiffness=ei / length, armature=armature,
                            damping=math.sqrt(ei / length * (armature + mass * length ** 2 / 3)))
-        for name, a, b, r in group:
+        for name, a, b, r, friction, priority in group:
             link.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=np.r_[a - origin, b - origin],
-                          size=[r, 0, 0], contype=8, conaffinity=1, condim=3, group=3,
-                          solref=[0.05, 1], solimp=[0.6, 0.95, 0.005, 0.5, 2])
+                          size=[r, 0, 0], contype=8, conaffinity=1, condim=3, group=3, friction=friction,
+                          priority=priority, solref=[0.05, 1], solimp=[0.6, 0.95, 0.005, 0.5, 2])
         parent, offset, origin = link, group[-1][2] - origin, group[-1][2]
     return spec
 
@@ -75,7 +85,7 @@ def load_model(friction=None, kp_scale=1.0, tail_ei=None):
     """rat_robot.xml on a floor, with foot friction and servo stiffness set;
     ``tail_ei`` makes the tail flexible (flexible_tail)."""
     import mujoco
-    spec = model_spec()
+    spec = model_spec(MODEL_FILE)
     if tail_ei is not None:
         flexible_tail(spec, tail_ei)
     # As robot/mujoco/scene.xml: the floor touches legs and body (bits 2, 4).
@@ -83,7 +93,7 @@ def load_model(friction=None, kp_scale=1.0, tail_ei=None):
                             contype=1, conaffinity=6, condim=3, friction=[0.5, 0.005, 0.0001])
     model = spec.compile()
     for g in range(model.ngeom):
-        if friction is not None and model.geom_priority[g] == 1:     # the feet decide
+        if friction is not None and is_foot(model, g):    # the feet have priority: they decide
             model.geom_friction[g, 0] = friction
     for a in range(model.nu):
         model.actuator_gainprm[a, 0] *= kp_scale

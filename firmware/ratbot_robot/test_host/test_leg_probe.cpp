@@ -12,7 +12,7 @@
 enum : uint8_t {
   ID, BAUD_RATE, DRIVE_MODE, OPERATING_MODE, HOMING_OFFSET, PWM_LIMIT,
   TORQUE_ENABLE, HARDWARE_ERROR_STATUS, GOAL_PWM, PROFILE_ACCELERATION,
-  PROFILE_VELOCITY, GOAL_POSITION, PRESENT_CURRENT, PRESENT_POSITION
+  PROFILE_VELOCITY, GOAL_POSITION, PRESENT_CURRENT, PRESENT_POSITION, PRESENT_INPUT_VOLTAGE
 };
 
 uint32_t fakeClock = 0;
@@ -28,7 +28,7 @@ struct Servo {
   std::map<uint8_t, int32_t> v = {
     {TORQUE_ENABLE, 0}, {HARDWARE_ERROR_STATUS, 0}, {GOAL_PWM, 885}, {PWM_LIMIT, 885},
     {PROFILE_ACCELERATION, 0}, {PROFILE_VELOCITY, 0}, {GOAL_POSITION, 4096},
-    {PRESENT_CURRENT, 0}, {PRESENT_POSITION, 4096}};
+    {PRESENT_CURRENT, 0}, {PRESENT_POSITION, 4096}, {PRESENT_INPUT_VOLTAGE, 50}};
   double position = 4096;
   int32_t wallLow = -100000, wallHigh = 100000;
   int dragPartner = 0;     // ticks of partner drag per tick moved past dragFrom
@@ -136,6 +136,7 @@ int main() {
   assert(out[2 + 5 * 4] == (1 | 4) && out[2 + 5 * 4 + 3] == 32);
   assert(out[2 + 7 * 4] == 0);                        // ID18 missing
   assert(decoded(out[2 + 8 * 4 + 1]) == 4680);        // head, ID19
+  assert(out[38 + 0] == 50 && out[38 + 7] == 0);      // input voltage (0.1 V); ID18 missing
   assert(dxl.writes.empty());
 
   // Contact: every hind and front elbow (q1, even joints) meets a wall 40 deg
@@ -314,8 +315,68 @@ int main() {
   fakeClock += HEAD_RECHECK_MS;
   assert(!prober.moveHead(16.0f, 120, true) && dxl.writes.size() == 4);
 
+  // Symmetry calibration offsets come off every leg position reported, telemetry and probe alike; the head's
+  // reading and what goes on the bus stay raw.
+  reset();
+  int32_t offsets[8] = {57, -34, 0, 0, 0, 0, 0, 11};
+  prober.setOffsets(offsets);
+  prober.telemetry(out);
+  assert(decoded(out[2 + 0 * 4 + 1]) == 4600 - 57 && decoded(out[2 + 1 * 4 + 1]) == 4610 + 34);
+  assert(decoded(out[2 + 7 * 4 + 1]) == 4670 - 11 && decoded(out[2 + 8 * 4 + 1]) == 4680);
+  float elbow[8] = {30, 0, 0, 0, 0, 0, 0, 0};
+  dxl.servos[11].wallHigh = static_cast<int32_t>(dxl.servos[11].position + 20 * DEG);
+  assert(prober.run(elbow, 140, out) == OK && slot(0)[1] == CONTACT);
+  assert(decoded(slot(0)[2]) == 4600 - 57 && decoded(slot(1)[2]) == 4610 + 34);
+  assert(std::abs(decoded(slot(0)[3]) - (4600 - 57 + static_cast<int32_t>(20 * DEG))) <= 3);
+  for (auto& w : dxl.writes) {
+    if (w.item == GOAL_POSITION && w.id == 11) assert(w.value >= 4600 - 30);   // raw ticks on the bus
+  }
+  releasedAndRestored();
+  int32_t zero[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  prober.setOffsets(zero);
+
+  // Hold start: every leg holds torque at the pose the host drove it to. The sweep starts from there, and after a
+  // clean return the swept joints and their partners keep holding where they started, at their old output and
+  // profiles; the other legs were never written.
+  auto holdAll = [] {
+    for (uint8_t id = 11; id <= 18; ++id) {
+      dxl.servos[id].v[TORQUE_ENABLE] = 1;
+      dxl.servos[id].v[GOAL_POSITION] = static_cast<int32_t>(dxl.servos[id].position);
+    }
+  };
+  reset();
+  holdAll();
+  float hind[8] = {0, 0, 0, 0, 40, 0, -40, 0};
+  dxl.servos[15].wallHigh = static_cast<int32_t>(dxl.servos[15].position + 25 * DEG);
+  assert(prober.run(hind, 140, out, true) == OK);
+  assert(slot(4)[1] == CONTACT && slot(6)[1] == BOUND && slot(5)[1] == HELD);
+  for (uint8_t id = 11; id <= 18; ++id) {
+    Servo& s = dxl.servos[id];
+    assert(s.v[TORQUE_ENABLE] == 1 && s.v[GOAL_PWM] == 885 && s.v[PROFILE_VELOCITY] == 1000);
+    assert(std::abs(s.position - (4600 + (id - 11) * 10)) <= RETURN_TOLERANCE);
+  }
+  for (auto& w : dxl.writes) assert(w.id >= 15 && w.id <= 18);
+  scopeOk();
+  // A hold start needs every leg held, and a normal start every leg released.
+  reset();
+  holdAll();
+  dxl.servos[12].v[TORQUE_ENABLE] = 0;
+  assert(prober.run(hind, 140, out, true) == REFUSED_RELEASED && dxl.writes.empty());
+  reset();
+  assert(prober.run(hind, 140, out, true) == REFUSED_RELEASED && dxl.writes.empty());
+  // Anything short of a clean return releases the swept legs as from a normal start.
+  reset();
+  holdAll();
+  onTick = [] { if (fakeClock > 300) prober.requestAbort(); };
+  assert(prober.run(hind, 140, out, true) == ABORT_REQUEST);
+  for (uint8_t id = 15; id <= 18; ++id) {
+    assert(dxl.servos[id].v[TORQUE_ENABLE] == 0 && dxl.servos[id].v[GOAL_PWM] == 885);
+  }
+  for (uint8_t id = 11; id <= 14; ++id) assert(dxl.servos[id].v[TORQUE_ENABLE] == 1);
+  scopeOk();
+
   std::puts("Leg probe checks passed: telemetry, contact, bound, sag, partner hold and deflection, "
             "abort, fault, read loss, refusals, release/restore, write scope, output cap, "
-            "head probe, head yaw, quick head yaw.");
+            "head probe, head yaw, quick head yaw, calibration offsets, hold start.");
   return 0;
 }
